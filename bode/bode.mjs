@@ -22,6 +22,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statS
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { maakMelder, maakVapidSleutels } from "./melden.mjs";
+import { maakPoster } from "./posten.mjs";
 
 const HIER = dirname(fileURLToPath(import.meta.url));
 const VERSIE = "2";
@@ -48,6 +49,7 @@ function leesEnv() {
     telegramChat: env.TELEGRAM_CHAT_ID || null,
     vapidPubliek: env.VAPID_PUBLIEK || null,
     vapidPrive: env.VAPID_PRIVE || null,
+    woopSleutel: env.WOOPSOCIAL_API_KEY || null,
   };
 }
 
@@ -125,6 +127,8 @@ function bewaarStaat(staat) {
   if (!droog) writeFileSync(STAAT, JSON.stringify(staat, null, 2));
 }
 const meld = maakMelder({ ...cfg, studio: STUDIO }, log, droog);
+
+const planRonde = maakPoster({ cfg, rest, api, log, meld, droog });
 
 // Meld iets één keer (onthoudt wat al gemeld is in staat.json).
 async function meldEenKeer(staat, sleutel, bericht) {
@@ -232,6 +236,7 @@ async function ronde() {
 
   await fase2(staat);
   bewaarStaat(staat);
+  await planRonde().catch((err) => log(`Posten: ${err.message}`));
 
   if (!droog) {
     await rest("bode_status", {

@@ -48,6 +48,7 @@ let videos = [];
 let scripts = [];
 let aanvragen = [];
 let feedback = [];
+let inplanningen = [];
 let posters = {}; // nr -> tijdelijke link
 let postersVerloopt = 0;
 
@@ -125,14 +126,16 @@ document.getElementById("thema").addEventListener("click", () => {
 async function laadAlles() {
   if (demo) {
     if (!videos.length) Object.assign(window, demoGegevens());
-    ({ videos, scripts, aanvragen, feedback } = window);
+    window.inplanningen ||= [];
+    ({ videos, scripts, aanvragen, feedback, inplanningen } = window);
     return;
   }
-  const [v, s, a, f] = await Promise.all([
+  const [v, s, a, f, i] = await Promise.all([
     sb.from("videos").select("*").order("nr", { ascending: false }),
     sb.from("scripts").select("*").order("gemaakt", { ascending: false }).limit(50),
     sb.from("aanvragen").select("*").order("gemaakt", { ascending: false }).limit(50),
     sb.from("feedback").select("*").order("gemaakt", { ascending: false }).limit(300),
+    sb.from("inplanningen").select("*").order("gemaakt", { ascending: false }).limit(200),
   ]);
   if (v.error) throw v.error;
   videos = v.data;
@@ -140,6 +143,7 @@ async function laadAlles() {
   scripts = s.error ? [] : s.data;
   aanvragen = a.error ? [] : a.data;
   feedback = f.error ? [] : f.data;
+  inplanningen = i.error ? [] : i.data; // fase 3 misschien nog niet in de database
   await laadPosters();
 }
 
@@ -205,6 +209,112 @@ async function zetStatus(v, status) {
 }
 
 // ---------- schermen ----------
+// ---------- inplannen (fase 3) ----------
+const PLATFORMS = [["tiktok", "TikTok"], ["instagram", "Instagram"]];
+const PLAN_STATUS = {
+  nieuw: "Wordt ingepland", bezig: "Wordt ingepland", ingepland: "Ingepland", annuleren: "Wordt geannuleerd",
+  geannuleerd: "Geannuleerd", geplaatst: "Geplaatst", mislukt: "Niet gelukt",
+};
+const LOPEND = ["nieuw", "bezig", "ingepland", "annuleren"];
+const lopend = (nr) => inplanningen.find((i) => i.video_nr === nr && LOPEND.includes(i.status));
+const laatste = (nr) => inplanningen.filter((i) => i.video_nr === nr).sort((a, b) => b.id - a.id)[0];
+const kort = (iso) => new Date(iso).toLocaleString("nl-NL", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const platformNamen = (lijst) => lijst.map((p) => (PLATFORMS.find(([w]) => w === p) || [p, p])[1]).join(" en ");
+
+async function kopieer(tekst) {
+  try {
+    await navigator.clipboard.writeText(tekst);
+    melding("Caption gekopieerd");
+  } catch {
+    melding("Kopiëren lukte niet. Houd de tekst ingedrukt om te kopiëren.");
+  }
+}
+
+// Voorstel: morgen om 18:00 (of overmorgen als het al laat is), in lokale tijd.
+function voorstelTijd() {
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
+  d.setHours(18, 0, 0, 0);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function planFormulier(v, klaar) {
+  const tijdVeld = el("input", { id: "plantijd", type: "datetime-local", value: voorstelTijd(), required: true });
+  const vinkjes = PLATFORMS.map(([w, t]) => {
+    const vak = el("input", { type: "checkbox", value: w, checked: true, onchange: () => tikTok.hidden = !vinkjes[0].vak.checked });
+    return { vak, label: el("label", { class: "vink" }, vak, " ", t) };
+  });
+  let modus = "direct";
+  const keuze = (w, t, uitleg) => el("label", { class: "vink" },
+    el("input", { type: "radio", name: "ttmodus", value: w, checked: w === modus, onchange: () => (modus = w) }), " ", t,
+    el("span", { class: "uitleg" }, ` ${uitleg}`));
+  const tikTok = el("fieldset", { class: "ttmodus" },
+    el("legend", {}, "TikTok"),
+    keuze("direct", "Direct openbaar", "op het gekozen moment, met caption"),
+    keuze("inbox", "Concept naar je inbox", "je plaatst hem zelf in TikTok en plakt de caption"));
+  const caption = el("textarea", { id: "plancaption", rows: "6", maxlength: "2200" });
+  caption.value = v.caption || "";
+  const fout = el("p", { class: "fout", role: "alert" });
+  const knop = el("button", { class: "knop", type: "submit" }, "Inplannen");
+  return el("form", { class: "blok plan", onsubmit: async (e) => {
+    e.preventDefault();
+    fout.textContent = "";
+    const platforms = vinkjes.filter((x) => x.vak.checked).map((x) => x.vak.value);
+    const tijd = new Date(tijdVeld.value);
+    if (!platforms.length) return (fout.textContent = "Kies minstens één platform.");
+    if (!(tijd > new Date(Date.now() + 15 * 60000))) return (fout.textContent = "Kies een tijd die minstens een kwartier in de toekomst ligt.");
+    if (!caption.value.trim()) return (fout.textContent = "De caption is leeg.");
+    knop.disabled = true;
+    try {
+      await bewaar("inplanningen", "insert", {
+        video_nr: v.nr, versie: v.versie, tijd: tijd.toISOString(), platforms,
+        tiktok_modus: modus, caption: caption.value.trim(),
+      });
+      if (!demo) await laadAlles();
+      else inplanningen = window.inplanningen;
+      melding(`Ingepland voor ${kort(tijd)}`);
+      klaar();
+    } catch (err) {
+      console.error(err);
+      fout.textContent = err?.code === "23505" ? "Deze video is al ingepland." : "Inplannen lukte niet. Is de video nog goedgekeurd?";
+      knop.disabled = false;
+    }
+  } },
+    el("strong", {}, "Inplannen"),
+    el("label", { for: "plantijd", class: "label" }, "Wanneer"), tijdVeld,
+    el("div", { class: "label" }, "Waar"), el("div", { class: "rij vinken" }, vinkjes.map((x) => x.label)),
+    tikTok,
+    el("label", { for: "plancaption", class: "label" }, "Caption"), caption,
+    el("button", { class: "knop rand smal", type: "button", onclick: () => kopieer(caption.value) }, "Kopieer caption"),
+    fout, knop);
+}
+
+function planBlok(v, i, klaar) {
+  const kanAnnuleren = ["nieuw", "ingepland"].includes(i.status) && !demo;
+  const linkjes = Object.entries(i.links || {}).filter(([, u]) => u && u.startsWith("https://"))
+    .map(([p, u]) => el("a", { href: u, target: "_blank", rel: "noopener" }, `Bekijk op ${platformNamen([p])}`));
+  return el("div", { class: "blok vast plan" },
+    el("strong", {}, `${PLAN_STATUS[i.status] || i.status}`),
+    el("span", {}, `${platformNamen(i.platforms)} · ${kort(i.tijd)}${i.platforms.includes("tiktok") ? ` · TikTok ${i.tiktok_modus === "inbox" ? "als concept" : "direct"}` : ""}`),
+    i.fout ? el("p", { class: "fout" }, i.fout) : null,
+    i.links?.tiktok === "inbox" ? el("p", { class: "uitleg" }, "TikTok: open je inbox, plak de caption en plaats hem.") : null,
+    linkjes.length ? el("div", { class: "rij" }, linkjes) : null,
+    el("button", { class: "knop rand smal", type: "button", onclick: () => kopieer(i.caption) }, "Kopieer caption"),
+    kanAnnuleren ? el("button", { class: "knop rand rood smal", type: "button", onclick: async (e) => {
+      e.currentTarget.disabled = true;
+      try {
+        await bewaar("inplanningen", "update", { status: "annuleren" }, i.id);
+        await laadAlles();
+        melding("Wordt uit de planning gehaald");
+        klaar();
+      } catch (err) {
+        console.error(err);
+        melding("Annuleren lukte niet. Misschien wordt hij al geplaatst.");
+      }
+    } }, "Annuleren") : null);
+}
+
 function kaartVideo(v) {
   const poster = posters[v.nr];
   const open = feedback.filter((f) => f.video_nr === v.nr && ["nieuw", "ontvangen", "bezig"].includes(f.status)).length;
@@ -214,7 +324,7 @@ function kaartVideo(v) {
       el("span", { class: "soort" }, `Video ${v.nr}${v.versie > 1 ? ` · versie ${v.versie}` : ""} · ${duur(v.duur_s)}`),
       el("span", { class: "titel" }, v.titel),
       el("div", { class: "chips" },
-        chip(STATUS[v.status] || v.status, v.status),
+        lopend(v.nr) ? chip(`Ingepland · ${kort(lopend(v.nr).tijd)}`, "script") : chip(STATUS[v.status] || v.status, v.status),
         open ? chip(`Feedback: ${open}`, "aangepast") : null)));
 }
 
@@ -313,8 +423,9 @@ function meldingenBlok() {
 function startScherm() {
   const wachtScripts = scripts.filter((s) => s.status === "wacht");
   const wachtVideos = videos.filter((v) => v.status === "wacht" || v.status === "aangepast");
-  const lopend = aanvragen.filter((a) => ["nieuw", "ontvangen", "goedgekeurd"].includes(a.status));
-  const goed = videos.filter((v) => v.status === "goedgekeurd");
+  const aangevraagd = aanvragen.filter((a) => ["nieuw", "ontvangen", "goedgekeurd"].includes(a.status));
+  const ingepland = videos.filter((v) => v.status === "goedgekeurd" && lopend(v.nr));
+  const goed = videos.filter((v) => v.status === "goedgekeurd" && !lopend(v.nr));
   const online = videos.filter((v) => v.status === "online");
   const breed = matchMedia("(min-width: 900px)").matches;
   toon(
@@ -323,7 +434,8 @@ function startScherm() {
     el("div", { class: "kolommen" },
       el("div", {},
         sectie("Wacht op jou", [...wachtScripts.map(kaartScript), ...wachtVideos.map(kaartVideo)], "Niets te doen. Alles is bekeken."),
-        lopend.length ? sectie("Aangevraagd", lopend.map(kaartAanvraag), "") : null),
+        aangevraagd.length ? sectie("Aangevraagd", aangevraagd.map(kaartAanvraag), "") : null,
+        ingepland.length ? sectie("Ingepland", ingepland.map(kaartVideo), "") : null),
       el("details", { class: "dicht", open: breed }, el("summary", {}, `Goedgekeurd (${goed.length})`),
         sectie("Goedgekeurd", goed.map(kaartVideo), "Nog niets goedgekeurd.")),
       el("details", { class: "dicht", open: breed }, el("summary", {}, `Online (${online.length})`),
@@ -433,30 +545,36 @@ async function videoScherm(nr) {
 
   const teken = () => {
     const knoppen = [];
+    const plan = lopend(v.nr);
+    const vorige = laatste(v.nr);
     if (v.status === "online") {
       knoppen.push(el("p", { class: "uitleg" }, "Deze video staat online en blijft zoals hij is."));
+      if (vorige && ["geplaatst", "mislukt"].includes(vorige.status)) knoppen.push(planBlok(v, vorige, teken));
     } else if (modus === "feedback") {
       knoppen.push(feedbackFormulier());
     } else {
       if (v.status === "wacht" || v.status === "aangepast") {
         knoppen.push(el("button", { class: "knop", type: "button", onclick: (e) => wijzig(e, "goedgekeurd", "Goedgekeurd") }, "Goedkeuren"));
       } else if (v.status === "goedgekeurd") {
-        knoppen.push(
-          el("div", { class: "goed" }, el("b", {}, "Goedgekeurd"), el("br"), v.goedgekeurd_op ? `Op ${datum(v.goedgekeurd_op)}.` : ""),
-          el("p", { class: "uitleg" }, "Posten komt in fase 3. Tot die tijd post je zelf."));
+        knoppen.push(el("div", { class: "goed" }, el("b", {}, "Goedgekeurd"), el("br"), v.goedgekeurd_op ? `Op ${datum(v.goedgekeurd_op)}.` : ""));
+        if (plan) knoppen.push(planBlok(v, plan, teken));
+        else {
+          if (vorige && ["mislukt", "geannuleerd"].includes(vorige.status)) knoppen.push(planBlok(v, vorige, teken));
+          knoppen.push(planFormulier(v, teken));
+        }
       }
       knoppen.push(fbKnop);
-      if (v.status === "goedgekeurd") {
+      if (v.status === "goedgekeurd" && !plan) {
         knoppen.push(el("button", { class: "knop rand", type: "button", onclick: (e) => wijzig(e, "wacht", "Terug naar wachten") }, "Toch niet, terug naar wachten"));
       }
     }
-    acties.replaceChildren(
+    acties.replaceChildren(...[
       el("span", { class: "soort" }, `Video ${v.nr}${v.versie > 1 ? ` · versie ${v.versie}` : ""} · ${duur(v.duur_s)}`),
       el("h1", {}, v.titel),
       chip(STATUS[v.status] || v.status, v.status),
       v.caption ? el("div", { class: "blok" }, el("span", { class: "label" }, "Caption"), v.caption) : null,
       ...knoppen,
-      feedbackLijst(v, speler));
+      feedbackLijst(v, speler)].filter((k) => k != null && k !== false));
   };
   async function wijzig(e, status, tekst) {
     e.currentTarget.disabled = true;
@@ -675,7 +793,7 @@ async function start() {
   if (!demo && !start.live) {
     start.live = true;
     const kanaal = sb.channel("studio");
-    for (const table of ["videos", "scripts", "aanvragen", "feedback"]) {
+    for (const table of ["videos", "scripts", "aanvragen", "feedback", "inplanningen"]) {
       kanaal.on("postgres_changes", { event: "*", schema: "public", table }, verversStil);
     }
     kanaal.subscribe();
