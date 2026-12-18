@@ -80,3 +80,20 @@ Taak "Jij regelt t studio - bode" in Windows Taakplanner start `bode/start-bode.
 4. **Online zetten (Claude, met akkoord):** branch `fase-2` samenvoegen met `main`; GitHub Pages zet de nieuwe app online.
 
 Berichten gaan alleen naar jouw eigen chat en bevatten alleen links naar de studio, nooit naar video's zelf.
+
+## Hermes start de klusjesman
+
+Hermes draait een taak zonder AI (geen tokens) die elke 5 minuten `bode/klus.mjs` start.
+De bode doet dat ook, als reserve wanneer Hermes uit staat; `klus.lock` zorgt dat er nooit
+twee tegelijk werken.
+
+1. Kopieer `hermes/jrt-klusjesman.py` naar `%LOCALAPPDATA%\hermes\scripts\`.
+2. `hermes cron create "every 5m" --no-agent --script jrt-klusjesman.py --deliver local --name jrt-klusjesman`
+3. Test: `hermes cron run jrt-klusjesman` en `hermes cron list`.
+
+## Meldingen in de app
+
+1. `node bode/bode.mjs --push-sleutels` en zet de openbare sleutel in `app/config.js` (`pushSleutel`).
+2. Draai `supabase/push.sql` in de SQL Editor.
+3. Open de studio vanaf het beginscherm en tik op "Meldingen aanzetten".
+4. Test: `node bode/bode.mjs --test-melding`. Zolang er geen toestel is aangemeld, gaat een melding naar Telegram (als dat is ingesteld).
