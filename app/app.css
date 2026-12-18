@@ -83,7 +83,6 @@ h2 .tel { font-weight: 400; color: var(--muted); font-size: 14px; }
 .inlog { max-width: 420px; display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
 .inlog label { font-size: 14px; color: var(--muted); }
 .inlog input { min-height: 52px; border-radius: 14px; border: 2px solid var(--line); background: var(--field); color: var(--text); font: 18px "Space Grotesk", sans-serif; padding: 0 14px; width: 100%; }
-.inlog input.code { letter-spacing: .3em; font-size: 24px; text-align: center; }
 .fout { color: #B3261E; font-size: 14px; margin: 0; }
 .donker .fout { color: #FFB4AB; }
 

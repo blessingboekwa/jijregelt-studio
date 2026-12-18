@@ -19,16 +19,15 @@ Wie wat doet staat erbij. Geheimen (wachtwoorden, de geheime sleutel) deel je no
 
 ## 3. Inloggen alleen voor jou (jij)
 
-1. Links: **Authentication** > **Sign In / Providers** > Email:
-   - **Allow new users to sign up: uit.** Zo kan niemand anders een account maken.
-   - Email OTP Length: 6.
-2. **Authentication** > **Emails** > Templates > **Magic Link**. Vervang de tekst door:
-   - Onderwerp: `Je code voor de studio`
-   - Inhoud: `<p>Je inlogcode voor Jij regelt 't studio: <b>{{ .Token }}</b></p><p>Niet aangevraagd? Dan kun je deze mail negeren.</p>`
-   - Opslaan.
-3. **Authentication** > **URL Configuration** > Site URL: `https://studio.jijregelthet.nl`.
-4. **Authentication** > **Users** > **Add user** > Create new user: jouw mailadres, vink **Auto Confirm User** aan. Het wachtwoord maakt niet uit (je logt in met een code); laat een willekeurig sterk wachtwoord staan.
-5. **SQL Editor** > New query: plak `supabase/toegang.sql`, vervang `JOUW-MAILADRES` door jouw adres en klik Run. Onderaan moet precies één rij met jouw adres staan. Sla die ingevulde versie niet op.
+Je logt in met je mailadres en een sterk wachtwoord. Een code per mail kan alleen met een eigen mailserver (SMTP); dat is voor nu niet nodig.
+
+1. **Authentication** > **Sign In / Providers**: **Allow new users to sign up: uit** (opslaan). Zo kan niemand anders een account maken.
+2. **Authentication** > **URL Configuration** > Site URL: `https://studio.jijregelthet.nl`.
+3. **Authentication** > **Users** > **Add user** > **Create new user**:
+   - jouw mailadres;
+   - een sterk wachtwoord uit je wachtwoordmanager (laat hem er een maken en sla het op onder `studio.jijregelthet.nl`);
+   - vink **Auto Confirm User** aan.
+4. **SQL Editor** > New query: plak `supabase/toegang.sql`, vervang `JOUW-MAILADRES` door jouw adres en klik Run. Onderaan moet precies één rij met jouw adres staan. Sla die ingevulde versie niet op.
 
 ## 4. Sleutels (jij geeft, Claude zet ze op hun plek)
 
@@ -58,7 +57,7 @@ Wie wat doet staat erbij. Geheimen (wachtwoorden, de geheime sleutel) deel je no
 
 1. Open `https://studio.jijregelthet.nl` in Safari.
 2. Deel-knop > **Zet op beginscherm**.
-3. Open de studio vanaf het beginscherm en log in met je mailadres en de code uit je mail. Je blijft ingelogd.
+3. Open de studio vanaf het beginscherm en log in met je mailadres en wachtwoord (je wachtwoordmanager vult het in). Je blijft ingelogd.
 
 ## 8. De bode automatisch laten starten (Claude, met akkoord)
 

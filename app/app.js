@@ -1,5 +1,5 @@
 "use strict";
-// Jij regelt 't studio, fase 1: inloggen met een code uit je mail,
+// Jij regelt 't studio, fase 1: inloggen met mailadres en wachtwoord,
 // video's bekijken en goedkeuren. Geen bibliotheken behalve supabase-js.
 
 const cfg = window.STUDIO || {};
@@ -200,46 +200,31 @@ async function videoScherm(nr) {
   toon(el("a", { class: "terug", href: "#/" }, "‹ Start"), el("div", { class: "video-scherm" }, speler, acties));
 }
 
-function inlogScherm(stap = "mail", mail = "") {
+function inlogScherm() {
   const fout = el("p", { class: "fout", role: "alert" });
-  if (stap === "mail") {
-    const veld = el("input", { id: "mail", type: "email", autocomplete: "email", inputmode: "email", required: true, value: mail });
-    const knop = el("button", { class: "knop", type: "submit" }, "Stuur code");
-    const form = el("form", { class: "inlog", onsubmit: async (e) => {
-      e.preventDefault();
-      knop.disabled = true;
-      const { error } = await sb.auth.signInWithOtp({ email: veld.value.trim(), options: { shouldCreateUser: false } });
-      if (error) {
-        // Zelfde tekst bij onbekend adres: zo verraadt de app niet welke adressen bestaan.
-        fout.textContent = error.status === 429 ? "Even wachten, er is net een code gestuurd." : "Er ging iets mis. Klopt het adres?";
-        knop.disabled = false;
-        return;
-      }
-      inlogScherm("code", veld.value.trim());
-    } }, el("h1", {}, "Inloggen"), el("label", { for: "mail" }, "Je mailadres"), veld, knop, fout);
-    toon(form);
-    veld.focus();
-  } else {
-    const veld = el("input", { id: "code", class: "code", type: "text", inputmode: "numeric", autocomplete: "one-time-code", pattern: "[0-9]*", maxlength: "8", required: true });
-    const knop = el("button", { class: "knop", type: "submit" }, "Inloggen");
-    const form = el("form", { class: "inlog", onsubmit: async (e) => {
-      e.preventDefault();
-      knop.disabled = true;
-      const { error } = await sb.auth.verifyOtp({ email: mail, token: veld.value.trim(), type: "email" });
-      if (error) {
-        fout.textContent = "Deze code klopt niet of is verlopen.";
-        knop.disabled = false;
-        return;
-      }
-      start();
-    } },
-      el("h1", {}, "Vul de code in"),
-      el("label", { for: "code" }, "We hebben een code gemaild. Vul hem hier in."),
-      veld, knop, fout,
-      el("button", { class: "uitlog", type: "button", onclick: () => inlogScherm("mail", mail) }, "Ander adres of nieuwe code"));
-    toon(form);
-    veld.focus();
-  }
+  const mail = el("input", { id: "mail", name: "email", type: "email", autocomplete: "username", inputmode: "email", required: true });
+  const ww = el("input", { id: "ww", name: "password", type: "password", autocomplete: "current-password", required: true });
+  const knop = el("button", { class: "knop", type: "submit" }, "Inloggen");
+  const form = el("form", { class: "inlog", onsubmit: async (e) => {
+    e.preventDefault();
+    knop.disabled = true;
+    fout.textContent = "";
+    const { error } = await sb.auth.signInWithPassword({ email: mail.value.trim(), password: ww.value });
+    if (error) {
+      // Zelfde tekst bij elk probleem: zo verraadt de app niet welke adressen bestaan.
+      fout.textContent = error.status === 429 ? "Te vaak geprobeerd. Wacht even." : "Mailadres of wachtwoord klopt niet.";
+      knop.disabled = false;
+      return;
+    }
+    ww.value = "";
+    start();
+  } },
+    el("h1", {}, "Inloggen"),
+    el("label", { for: "mail" }, "Je mailadres"), mail,
+    el("label", { for: "ww" }, "Wachtwoord"), ww,
+    knop, fout);
+  toon(form);
+  mail.focus();
 }
 
 async function uitloggen() {
