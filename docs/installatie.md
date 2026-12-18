@@ -61,7 +61,7 @@ Je logt in met je mailadres en een sterk wachtwoord. Een code per mail kan allee
 
 ## 8. De bode automatisch laten starten (Claude, gedaan)
 
-Taak "Jij regelt t studio - bode" in Windows Taakplanner start `bode/start-bode.vbs` (onzichtbaar) als je inlogt op de laptop. Elke 5 minuten kijkt de bode of er een nieuwe video is. Logboek: `bode/log/bode.log`.
+Taak "Jij regelt t studio - bode" in Windows Taakplanner start `bode/start-bode.vbs` (onzichtbaar) als je inlogt op de laptop. Elke minuut kijkt de bode of er een nieuwe video is. Logboek: `bode/log/bode.log`.
 
 ## Beveiliging in het kort
 
@@ -83,7 +83,7 @@ Berichten gaan alleen naar jouw eigen chat en bevatten alleen links naar de stud
 
 ## Hermes start de klusjesman
 
-Hermes draait een taak zonder AI (geen tokens) die elke 5 minuten `bode/klus.mjs` start.
+Hermes draait een taak zonder AI (geen tokens) die elke minuut `bode/klus.mjs` los start.
 De bode doet dat ook, als reserve wanneer Hermes uit staat; `klus.lock` zorgt dat er nooit
 twee tegelijk werken.
 
@@ -97,3 +97,16 @@ twee tegelijk werken.
 2. Draai `supabase/push.sql` in de SQL Editor.
 3. Open de studio vanaf het beginscherm en tik op "Meldingen aanzetten".
 4. Test: `node bode/bode.mjs --test-melding`. Zolang er geen toestel is aangemeld, gaat een melding naar Telegram (als dat is ingesteld).
+
+## Fase B: van script naar video
+
+Keurt Blessing een script goed in de studio, dan maakt de klusjesman (`bode/klus.mjs` met `bode/maken.mjs`) de video:
+
+1. voice.json uit het script, oproep en volg gekopieerd uit `public/audio/02/`.
+2. Eerst `npm run audio -- <map> --dry-run`: kost de stem meer dan de goedgekeurde tekens (+10%), dan stopt hij. Daarna de echte run, één keer, nooit `--force`.
+3. `trim-stilte.py`, dan het sjabloon (`src/shared/Sjabloon.tsx`, gevuld via `video.json`). Past het script niet in het sjabloon, dan bouwt Claude Code de video, met alleen schrijfrechten in die ene videomap.
+4. Lint, `finish-video.sh`, caption in `out/rapporten/captions-studio.md`, `overzicht.py`, commit (niet pushen). De bode zet de video in de studio.
+
+Feedback in de studio: Claude Code past de video aan (alleen in de map van die video, nooit voice.json), daarna opnieuw renderen. Feedback die andere gesproken tekst vraagt, voert hij niet uit (dat kost credits). Video's die online staan worden nooit aangepast.
+
+Staan er niet-opgeslagen wijzigingen in het videoproject, dan wacht de klus (melding "Klus wacht even").

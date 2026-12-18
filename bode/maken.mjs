@@ -1,0 +1,317 @@
+// Fase B: van goedgekeurd script naar video, en feedback verwerken.
+// Wordt gebruikt door klus.mjs (één klus tegelijk, onder klus.lock).
+//
+// Werkverdeling:
+// - Alles met een vaste uitkomst doet deze code zelf, zonder AI: voice.json,
+//   stem (ElevenLabs), stilte, sjabloon, lint, renderen, captions, overzicht, git.
+// - Claude Code doet alleen het denkwerk: een bijzondere video bouwen die niet
+//   in het sjabloon past, en feedback vertalen naar een aanpassing. Hij mag dan
+//   alleen schrijven in de map van díe ene video en geen opdrachten uitvoeren.
+//
+// Credits: alleen na goedkeuring van het script in de studio, nooit meer tekens
+// dan goedgekeurd (+10%), nooit --force. Feedback maakt nooit nieuwe audio.
+import { execFile } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+const VAST_SLOT_BRON = "02"; // oproep en volg worden hieruit gekopieerd, nooit opnieuw gemaakt
+const MAP_PATROON = /^\d{2}-[a-z0-9-]+$/;
+const SOORTEN = ["hook", "tekst", "lijst", "bron"];
+const STANDEN = ["praat", "wijst", "verrast", "bang", "schouders", "trots", "wenkbrauw", "knipoog"];
+const ICONEN = ["kalender", "munt", "pas", "huisje", "telefoon", "vinkje"];
+
+// Programma's met vaste paden: de Taakplanner en Hermes kennen het PATH van een terminal niet.
+function zoek(...kandidaten) {
+  return kandidaten.find((p) => p && existsSync(p)) || kandidaten[kandidaten.length - 1];
+}
+const LOCAL = process.env.LOCALAPPDATA || "";
+const BASH = zoek("C:\\Program Files\\Git\\bin\\bash.exe", "bash");
+const PYTHON = zoek(join(LOCAL, "Programs", "Python", "Python312", "python.exe"), join(LOCAL, "Programs", "Python", "Python313", "python.exe"), "python");
+const FFMPEG_MAP = zoek(join(LOCAL, "Microsoft", "WinGet", "Packages", "Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe", "ffmpeg-9.1-full_build", "bin"), "");
+const NODE_MAP = "C:\\Program Files\\nodejs";
+const GIT = zoek("C:\\Program Files\\Git\\cmd\\git.exe", "git");
+const PATH_EXTRA = [NODE_MAP, FFMPEG_MAP, join(PYTHON, ".."), "C:\\Program Files\\Git\\usr\\bin", "C:\\Program Files\\Git\\bin"].filter(Boolean);
+
+export function maakMaker({ VIDEOS, WERK, rest, log, meld, claude, droog }) {
+  const env = { ...process.env, PATH: [...PATH_EXTRA, process.env.PATH || ""].join(";") };
+
+  function draai(bestand, args, { minuten = 15, invoer } = {}) {
+    return new Promise((ok, fout) => {
+      const p = execFile(bestand, args, { cwd: VIDEOS, env, windowsHide: true, timeout: minuten * 60000, maxBuffer: 64 * 1024 * 1024, encoding: "utf8" },
+        (err, stdout, stderr) => {
+          if (err) return fout(new Error(`${[bestand.split(/[\\/]/).pop(), ...args].join(" ").slice(0, 120)}: ${(stderr || stdout || err.message).trim().slice(-500)}`));
+          ok(stdout);
+        });
+      if (invoer !== undefined) p.stdin.end(invoer);
+    });
+  }
+  const bash = (opdracht, opties) => draai(BASH, ["-c", opdracht], opties);
+  const npx = (args, opties) => bash(`npx ${args}`, opties);
+
+  // ---------- git: niet in de weg zitten ----------
+  // Is er iets gewijzigd buiten de bestanden van deze video, dan werkt Blessing
+  // (of een andere sessie) in het project: wachten.
+  async function vrijeWerkmap(eigen) {
+    const uit = await draai(GIT, ["status", "--porcelain", "--untracked-files=all"]);
+    const anders = uit.split(/\r?\n/).filter(Boolean).map((r) => r.slice(3).replace(/^"|"$/g, ""))
+      .filter((pad) => !eigen.some((e) => pad === e || pad.startsWith(e.endsWith("/") ? e : `${e}/`)));
+    return anders;
+  }
+  async function commit(bericht, paden) {
+    await draai(GIT, ["add", "--", ...paden]);
+    const staged = await draai(GIT, ["diff", "--cached", "--name-only", "--", ...paden]);
+    if (!staged.trim()) return false;
+    await draai(GIT, ["commit", "-q", "-m", bericht, "--", ...paden]);
+    return true;
+  }
+
+  // ---------- het script uit de studio ----------
+  function leesWerkbestand(s) {
+    const bestand = join(WERK, `script-${s.nr}-v${s.versie}.json`);
+    if (!existsSync(bestand)) throw new Error(`Werkbestand ${bestand} ontbreekt. Ik kan dit script niet omzetten.`);
+    return JSON.parse(readFileSync(bestand, "utf8"));
+  }
+
+  // Blessings aangepaste tekst terugvertalen. Format (zie leesbaar() in klus.mjs):
+  //   "1. beeld" met optioneel "   Stem: ..." en "   Beeld: ..." eronder.
+  function leesAanpassing(tekst, oud) {
+    const regels = tekst.split(/\r?\n/);
+    const scenes = [];
+    for (const r of regels) {
+      if (/^\+ /.test(r) || /^Opmerking van Claude:/.test(r)) break;
+      const kop = r.match(/^\s*(\d+)\.\s+(.+)$/);
+      if (kop) { scenes.push({ beeld: kop[2].trim(), stem: null }); continue; }
+      const stem = r.match(/^\s+Stem:\s*(.+)$/);
+      if (stem && scenes.length) scenes[scenes.length - 1].stem = stem[1].trim();
+    }
+    if (scenes.length !== oud.length) throw new Error(`Je aangepaste tekst heeft ${scenes.length} scènes, het script ${oud.length}. Pas de tekst aan per genummerde regel, of wijs af met je wens als reden.`);
+    return oud.map((sc, i) => {
+      const nieuw = scenes[i];
+      const beeldVeranderd = nieuw.beeld !== sc.beeld;
+      // Zonder Stem-regel is de stem gelijk aan de tekst in beeld.
+      const stem = nieuw.stem ?? (beeldVeranderd || sc.stem === sc.beeld ? nieuw.beeld : sc.stem);
+      const punten = beeldVeranderd && sc.soort === "lijst" ? undefined : sc.punten;
+      return { ...sc, beeld: nieuw.beeld, stem, punten, soort: !punten && sc.soort === "lijst" ? "tekst" : sc.soort };
+    });
+  }
+
+  function pastInSjabloon(script) {
+    if (!script.oproep) return "zonder oproep (vraagvideo)";
+    const sc = script.scenes;
+    if (sc.length < 2 || sc.length > 7) return `${sc.length} scènes`;
+    if (sc[0].soort !== "hook") return "eerste scène is geen hook";
+    for (const s of sc) {
+      if (!SOORTEN.includes(s.soort)) return `onbekende soort ${s.soort}`;
+      if (s.briefje && !STANDEN.includes(s.briefje)) return `onbekende Briefje-stand ${s.briefje}`;
+      if (s.icoon && !ICONEN.includes(s.icoon.soort)) return `onbekend icoon ${s.icoon.soort}`;
+      if (s.soort === "lijst" && (!Array.isArray(s.punten) || !s.punten.length)) return "lijst zonder punten";
+      if ((s.beeld || "").length > 120) return "tekst te lang voor het sjabloon";
+    }
+    return null;
+  }
+
+  const sjabloonCode = (nr) => `import { metadataFor, type VideoProps } from "../../shared/scenes";
+import { Sjabloon, type SjabloonSpec } from "../../shared/Sjabloon";
+import spec from "./video.json";
+import voice from "./voice.json";
+
+// Sjabloonvideo (gemaakt door de studio): alles staat in video.json en voice.json.
+export const calculateVideo${nr}Metadata = metadataFor(voice, 3, { spokenEndCard: true });
+export const Video${nr} = (props: VideoProps) => <Sjabloon {...props} spec={spec as SjabloonSpec} />;
+`;
+
+  const veiligeTitel = (t) => t.replace(/[<>:"/\\|?*]/g, "").replace(/\s+/g, " ").replace(/[. ]+$/, "").trim().slice(0, 90);
+
+  function zetCaption(nr, caption) {
+    const map = join(VIDEOS, "out", "rapporten");
+    mkdirSync(map, { recursive: true });
+    const bestand = join(map, "captions-studio.md");
+    let tekst = existsSync(bestand) ? readFileSync(bestand, "utf8") : "# Captions uit de studio\n";
+    const blok = `## ${nr}\n\n${caption.trim()}\n`;
+    const re = new RegExp(`^## ${nr}\\b[\\s\\S]*?(?=^## |(?![\\s\\S]))`, "m");
+    tekst = re.test(tekst) ? tekst.replace(re, `${blok}\n`) : `${tekst.trimEnd()}\n\n${blok}`;
+    writeFileSync(bestand, tekst);
+  }
+
+  async function lint(map, poging = 1, herstel) {
+    try {
+      await npx(`eslint src/videos/${map} src/shared/Sjabloon.tsx`, { minuten: 5 });
+      await npx("tsc --noEmit", { minuten: 5 });
+    } catch (err) {
+      if (!herstel || poging >= 3) throw new Error(`De code klopt niet: ${err.message.slice(-400)}`);
+      log(`Lint mislukt (poging ${poging}), Claude herstelt het.`);
+      await herstel(err.message.slice(-2000));
+      return lint(map, poging + 1, herstel);
+    }
+  }
+
+  // Claude mag alleen in deze ene map schrijven, en niets uitvoeren.
+  const schrijfRechten = (map) => [`Edit(./src/videos/${map}/**)`]; // Edit-regels gelden voor alle schrijftools
+
+  // ---------- B1: script -> video ----------
+  async function maakVideo(s, aanvraag) {
+    const begin = Date.now();
+    let script = leesWerkbestand(s);
+    const nr = s.nr;
+    const map = script.map;
+    if (!MAP_PATROON.test(map || "") || map.slice(0, 2) !== nr) throw new Error(`Ongeldige mapnaam in het script: ${map}`);
+    const eigen = [`src/videos/${map}/`, `public/audio/${nr}/`, "src/Root.tsx"];
+    const anders = await vrijeWerkmap(eigen);
+    if (anders.length) return { wacht: `Er staan wijzigingen in het videoproject die nog niet zijn opgeslagen (${anders.slice(0, 3).join(", ")}). Ik wacht tot dat klaar is.` };
+
+    // Aangepaste tekst van Blessing: terugvertalen en opnieuw tellen.
+    if (s.aangepaste_tekst) {
+      const scenes = leesAanpassing(s.aangepaste_tekst, script.scenes);
+      const tekens = scenes.reduce((n, sc) => n + sc.stem.length, 0);
+      if (/\d/.test(scenes.map((x) => x.stem).join(" "))) throw new Error("Je aangepaste tekst heeft cijfers in de stem. Schrijf getallen voluit (achttien, één januari).");
+      script = { ...script, scenes, tekens };
+      if (tekens > Math.max(Math.ceil(s.tekens * 1.1), s.tekens + 10)) {
+        return { opnieuwGoedkeuren: { script, tekens } };
+      }
+    }
+
+    log(`Video ${nr} maken uit script ${s.id} (${map}).`);
+    if (droog) return { klaar: false };
+
+    // 1. Map en registratie (kost niets).
+    if (!existsSync(join(VIDEOS, "src", "videos", map))) await draai(process.execPath, ["scripts/new-video.mjs", map]);
+
+    // 2. voice.json met het vaste slot. Altijd byte-voor-byte hetzelfde bij een nieuwe poging,
+    //    zodat er nooit opnieuw audio gemaakt wordt.
+    const voice = {
+      audioDir: nr,
+      scenes: [
+        ...script.scenes.map((sc) => ({ id: sc.id, text: sc.stem })),
+        ...(script.oproep ? [{ id: "oproep", text: "Wat moet er nog meer in de app? Zet het in de reacties. Of ga naar de site." }] : []),
+        { id: "volg", text: "Volg voor de bouw." },
+      ],
+    };
+    writeFileSync(join(VIDEOS, "src", "videos", map, "voice.json"), `${JSON.stringify(voice, null, 2)}\n`);
+    const audioMap = join(VIDEOS, "public", "audio", nr);
+    mkdirSync(audioMap, { recursive: true });
+    for (const id of ["oproep", "volg"]) for (const ext of ["mp3", "json"]) {
+      const doel = join(audioMap, `${id}.${ext}`);
+      if (!existsSync(doel)) copyFileSync(join(VIDEOS, "public", "audio", VAST_SLOT_BRON, `${id}.${ext}`), doel);
+    }
+
+    // 3. Eerst tellen, dan pas de stem maken.
+    const proef = await draai(process.execPath, ["--env-file-if-exists=.env", "scripts/audio.mjs", map, "--dry-run"]);
+    const m = proef.match(/(\d+) bestand\(en\), (\d+) tekens/);
+    if (!m) throw new Error("Kon het aantal tekens niet lezen uit de proefrun.");
+    const [bestanden, tekens] = [Number(m[1]), Number(m[2])];
+    const grens = Math.max(Math.ceil((script.tekens || s.tekens) * 1.1), (script.tekens || s.tekens) + 10);
+    if (tekens > grens) throw new Error(`De stem kost ${tekens} tekens, meer dan goedgekeurd (${s.tekens}). Er is niets gemaakt.`);
+    if (bestanden > 0) {
+      log(`Stem maken: ${bestanden} fragmenten, ${tekens} tekens.`);
+      await draai(process.execPath, ["--env-file-if-exists=.env", "scripts/audio.mjs", map], { minuten: 10 });
+    }
+    await draai(PYTHON, ["scripts/trim-stilte.py", nr]);
+
+    // 4. Beeld: sjabloon, of Claude voor een bijzondere video.
+    const reden = pastInSjabloon(script);
+    const videoMap = join(VIDEOS, "src", "videos", map);
+    if (!reden) {
+      writeFileSync(join(videoMap, "video.json"), `${JSON.stringify({ scenes: script.scenes.map(({ id, soort, beeld, klein, punten, accent, briefje, icoon }) => ({ id, soort, beeld, klein, punten, accent, briefje, icoon })) }, null, 2)}\n`);
+      writeFileSync(join(videoMap, `Video${nr}.tsx`), sjabloonCode(nr));
+      await lint(map);
+    } else {
+      log(`Past niet in het sjabloon (${reden}): Claude bouwt video ${nr}.`);
+      await claude(bouwPrompt(script, nr, map, reden), { schrijven: schrijfRechten(map), minuten: 45 });
+      await lint(map, 1, (fout) => claude(`De code van src/videos/${map}/Video${nr}.tsx geeft deze fouten bij npm run lint. Herstel ze, alleen in die map. Antwoord daarna met "klaar".\n\n${fout}`, { schrijven: schrijfRechten(map), minuten: 15 }));
+    }
+
+    // 5. Renderen, stills, overzicht, caption.
+    const titel = veiligeTitel(script.titel);
+    await draai(BASH, ["scripts/finish-video.sh", map, titel], { minuten: 20 });
+    zetCaption(nr, script.caption);
+    await draai(PYTHON, ["scripts/overzicht.py"]);
+
+    // 6. Opslaan in git (niet pushen).
+    if (process.env.KLUS_TEST) log("(test) geen commit");
+    else await commit(`feat: video ${nr} ${script.titel.toLowerCase().replace(/[.?!]+$/, "")}\n\nGemaakt door de studio uit script ${s.id}${reden ? "" : " met het sjabloon"}.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, eigen);
+    log(`Video ${nr} klaar in ${Math.round((Date.now() - begin) / 1000)} s${reden ? " (door Claude gebouwd)" : " (sjabloon)"}. De bode zet hem in de studio.`);
+    return { klaar: true, titel };
+  }
+
+  function bouwPrompt(script, nr, map, reden) {
+    return `Je bouwt video ${nr} voor Jij regelt 't. Je werkt zonder dat iemand meekijkt: vraag niets.
+Deze video past niet in het vaste sjabloon (${reden}), dus je bouwt hem zelf.
+
+Lees eerst: CLAUDE.md, de skills jrt-video en jij-regelt-t-merk, src/shared/Sjabloon.tsx en voorbeelden: src/videos/04-zorgverzekering-overstappen/Video04.tsx, src/videos/03-wist-je-dat-tegemoetkoming/Video03.tsx, src/videos/06-vraag-uitstellen/Video06.tsx (zonder oproep), src/videos/12-wist-je-dat-ov-stopzetten/Video12.tsx.
+
+De stem is al gemaakt: src/videos/${map}/voice.json en public/audio/${nr}/. Verander voice.json NIET (dat kost credits).
+Schrijf alleen src/videos/${map}/Video${nr}.tsx (en eventueel kleine hulpbestanden in die map). Raak niets anders aan: geen gedeelde onderdelen, geen andere video's. Is er een nieuw gedeeld onderdeel nodig, noem het dan in je antwoord.
+Exporteer calculateVideo${nr}Metadata en Video${nr} zoals de voorbeelden (Root.tsx is al bijgewerkt).
+
+Het goedgekeurde script:
+${JSON.stringify({ titel: script.titel, soort: script.soort, oproep: script.oproep, scenes: script.scenes }, null, 2)}
+
+Houd je aan de vaste regels: hook op frame 0 volledig in beeld, veilige zones, Briefje linksonder, tekst nooit over tekst of Briefje, vast slot ${script.oproep ? "met oproep en eindkaart" : "alleen eindkaart (geen oproep)"}.
+Antwoord aan het eind met één korte zin over wat je gebouwd hebt.`;
+  }
+
+  // ---------- B2: feedback -> nieuwe versie ----------
+  async function verwerkFeedback(video, lijst) {
+    const nr = video.nr;
+    const map = (await draai(GIT, ["ls-files", "src/videos"])).split(/\r?\n/).map((p) => p.split("/")[2]).find((d) => d && d.startsWith(`${nr}-`));
+    if (!map) throw new Error(`Map van video ${nr} niet gevonden.`);
+    const eigen = [`src/videos/${map}/`];
+    const anders = await vrijeWerkmap(eigen);
+    if (anders.length) return { wacht: `Er staan wijzigingen in het videoproject die nog niet zijn opgeslagen (${anders.slice(0, 3).join(", ")}). Ik wacht tot dat klaar is.` };
+    log(`Feedback op video ${nr} verwerken (${lijst.map((f) => f.id).join(", ")}).`);
+    if (droog) return { klaar: false };
+
+    // Stills op de momenten van de feedback, zodat Claude ziet wat Blessing zag.
+    const stillMap = join(VIDEOS, "out", "werkbestanden", map, "feedback");
+    mkdirSync(stillMap, { recursive: true });
+    const stills = [];
+    for (const f of lijst.filter((x) => x.over === "video" && x.tijdstip_s != null)) {
+      const frame = Math.max(0, Math.round(Number(f.tijdstip_s) * 30));
+      const uit = `out/werkbestanden/${map}/feedback/fb-${f.id}-frame-${frame}.png`;
+      try {
+        await npx(`remotion still ${map} "${uit}" --frame=${frame} --log=error`, { minuten: 5 });
+        stills.push(`- feedback ${f.id}: ${uit} (frame ${frame})`);
+      } catch (err) { log(`Still voor feedback ${f.id} lukte niet: ${err.message.slice(0, 120)}`); }
+    }
+
+    const sjabloon = existsSync(join(VIDEOS, "src", "videos", map, "video.json"));
+    const antwoord = await claude(`Je verwerkt feedback van Blessing op video ${nr} van Jij regelt 't. Je werkt zonder dat iemand meekijkt: vraag niets.
+
+Lees eerst: CLAUDE.md, de skills jrt-video en jij-regelt-t-merk${sjabloon ? ", src/shared/Sjabloon.tsx (deze video is een sjabloonvideo: pas src/videos/" + map + "/video.json aan)" : ", en src/videos/" + map + "/Video" + nr + ".tsx"}.
+Bekijk de stills (Read) om te zien wat ze zag:
+${stills.join("\n") || "- geen stills"}
+
+De feedback (tijdstip in seconden):
+${lijst.map((f) => `- id ${f.id}, over ${f.over}${f.tijdstip_s != null ? ` bij ${f.tijdstip_s} s` : ""}: ${f.tekst}`).join("\n")}
+
+Huidige caption:
+${video.caption || "(leeg)"}
+
+Regels:
+- Schrijf alleen in src/videos/${map}/. Geen gedeelde onderdelen, geen andere video's.
+- Verander voice.json NIET: nieuwe audio kost credits en mag alleen na Blessings akkoord. Vraagt feedback om andere gesproken tekst, voer het dan niet uit en zeg in het antwoord hoeveel tekens de nieuwe tekst ongeveer zou kosten.
+- Tekst in beeld moet woord voor woord bij de stem blijven passen.
+- Houd je aan de vaste regels (veilige zones, hook op frame 0, Briefje linksonder, niets over elkaar).
+- Is feedback onduidelijk of niet uit te voeren, doe dan niets met dat punt en leg kort uit waarom.
+
+Antwoord met ALLEEN dit JSON-object:
+{
+  "feedback": [ { "id": 0, "gedaan": true, "antwoord": "korte uitleg voor Blessing, in het Nederlands, je-vorm" } ],
+  "caption": "nieuwe caption als feedback daarom vroeg, anders leeg"
+}`, { schrijven: schrijfRechten(map), minuten: 30, json: true });
+
+    const uitkomst = typeof antwoord === "string" ? JSON.parse(antwoord.slice(antwoord.indexOf("{"), antwoord.lastIndexOf("}") + 1)) : antwoord;
+    const gedaan = (uitkomst.feedback || []).filter((f) => f.gedaan);
+    if (uitkomst.caption && uitkomst.caption.trim()) zetCaption(nr, uitkomst.caption);
+    if (gedaan.length) {
+      await lint(map, 1, (fout) => claude(`De code in src/videos/${map}/ geeft deze fouten bij npm run lint. Herstel ze, alleen in die map. Antwoord daarna met "klaar".\n\n${fout}`, { schrijven: schrijfRechten(map), minuten: 15 }));
+      const titel = veiligeTitel(video.titel);
+      await draai(BASH, ["scripts/finish-video.sh", map, titel], { minuten: 20 });
+    }
+    await draai(PYTHON, ["scripts/overzicht.py"]);
+    if (gedaan.length) await commit(`fix: video ${nr} aangepast op feedback\n\nFeedback ${gedaan.map((f) => f.id).join(", ")} uit de studio.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, eigen);
+    return { klaar: true, uitkomst };
+  }
+
+  return { maakVideo, verwerkFeedback, vrijeWerkmap };
+}

@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // De klusjesman: pakt één klus uit de studio en laat Claude Code die doen.
 // Fase A: van aanvraag naar script (en een nieuw script na een afwijzing).
+// Fase B: van goedgekeurd script naar video (maken.mjs), en feedback verwerken.
 //
 //   node klus.mjs           doe hooguit één klus en stop
 //   node klus.mjs --droog   laat zien welke klus er zou komen, zonder Claude te starten
 //
-// Wordt gestart door de bode (elke 5 minuten) of later door een geplande taak
+// Wordt gestart door Hermes en de bode (elke minuut), of door een geplande taak
 // van Hermes. Er draait nooit meer dan één klus tegelijk (klus.lock).
 // Claude Code krijgt geen toegang tot Supabase of sleutels: alleen lezen,
 // zoeken en de vijf officiële sites. De klusjesman zet het resultaat zelf
@@ -16,6 +17,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { maakMelder } from "./melden.mjs";
+import { maakMaker } from "./maken.mjs";
 
 const HIER = dirname(fileURLToPath(import.meta.url));
 const STUDIO = "https://studio.jijregelthet.nl";
@@ -71,26 +73,40 @@ function bewaarStaat(staat) {
 const MAX_POGINGEN = 2; // daarna stopt de klusjesman met deze klus en meldt het één keer
 
 // ---------- één klus tegelijk ----------
+function leeft(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
+}
+let ververs = null;
 function pakSlot() {
   if (existsSync(LOCK)) {
+    const pid = Number(readFileSync(LOCK, "utf8"));
     const leeftijd = (Date.now() - statSync(LOCK).mtimeMs) / 60000;
-    if (leeftijd < MAX_MINUTEN + 5) return false;
+    // Het slot wordt elke minuut ververst zolang de klus loopt.
+    if (pid && leeft(pid) && leeftijd < 10) return false;
     log("Oud slot gevonden (vastgelopen klus?), opgeruimd.");
   }
   writeFileSync(LOCK, String(process.pid));
+  ververs = setInterval(() => { try { writeFileSync(LOCK, String(process.pid)); } catch { /* niets */ } }, 60000);
   return true;
 }
-const geefSlot = () => rmSync(LOCK, { force: true });
+const geefSlot = () => { clearInterval(ververs); rmSync(LOCK, { force: true }); };
 
 // ---------- Claude Code zonder venster ----------
-function claude(prompt) {
-  const tools = ["Read", "Glob", "Grep", "Skill", "WebSearch", ...BRONNEN.map((d) => `WebFetch(domain:${d})`), ...BRONNEN.map((d) => `WebFetch(domain:www.${d})`)];
-  const args = ["-p", "--output-format", "json", "--strict-mcp-config", "--allowedTools", ...tools, "--disallowedTools", "Bash", "Write", "Edit", "NotebookEdit"];
+// Standaard: alleen lezen, zoeken en de vijf officiële sites (scripts schrijven).
+// Met `schrijven` (fase B): lezen plus schrijven in één map, geen web, nooit Bash.
+function claude(prompt, { schrijven = null, minuten = MAX_MINUTEN } = {}) {
+  const tools = schrijven
+    ? ["Read", "Glob", "Grep", "Skill", ...schrijven]
+    : ["Read", "Glob", "Grep", "Skill", "WebSearch", ...BRONNEN.map((d) => `WebFetch(domain:${d})`), ...BRONNEN.map((d) => `WebFetch(domain:www.${d})`)];
+  const verboden = schrijven
+    ? ["Bash", "NotebookEdit", "WebFetch", "WebSearch", "Read(./.env)", "Read(./.env.*)"]
+    : ["Bash", "Write", "Edit", "NotebookEdit", "Read(./.env)", "Read(./.env.*)"];
+  const args = ["-p", "--output-format", "json", "--strict-mcp-config", "--permission-mode", "default", "--allowedTools", ...tools, "--disallowedTools", ...verboden];
   return new Promise((ok, fout) => {
     const p = spawn(CLAUDE, args, { cwd: VIDEOS, windowsHide: true });
     let uit = "";
     let err = "";
-    const klok = setTimeout(() => { p.kill(); fout(new Error(`Claude deed er langer dan ${MAX_MINUTEN} minuten over.`)); }, MAX_MINUTEN * 60000);
+    const klok = setTimeout(() => { p.kill(); fout(new Error(`Claude deed er langer dan ${minuten} minuten over.`)); }, minuten * 60000);
     p.stdout.on("data", (d) => (uit += d));
     p.stderr.on("data", (d) => (err += d));
     p.on("error", (e) => { clearTimeout(klok); fout(e); });
@@ -146,13 +162,25 @@ Regels:
 - Beloof niets wat de app nog niet kan. Geen namen van organisaties in beeld, behalve in de bronregel.
 - Caption: eerste regel is de hook, dan 1 tot 3 korte zinnen, bron met controledatum als er feiten in zitten, 3 tot 5 Nederlandse hashtags, hooguit één emoji.
 
+Het beeld wordt gemaakt met het vaste sjabloon (src/shared/Sjabloon.tsx). Kies per scène:
+- soort: "hook" (alleen scène 1, staat op frame 0 volledig in beeld), "tekst" (zin die woord voor woord verschijnt), "lijst" (2 tot 3 korte punten met vinkjes; de punten samen zijn precies de woorden van de stem) of "bron" (laatste scène bij feiten: "Check het op ...").
+- klein: alleen bij de hook, een korte regel in limoen erboven (bijvoorbeeld "Klaar met school?"). Mag leeg.
+- accent: 1 of 2 woorden uit "beeld" die limoen worden (precies zo geschreven, zonder leesteken).
+- briefje: praat, wijst, verrast, bang, schouders, trots, wenkbrauw of knipoog. Kies wat bij de zin past.
+- icoon (mag weg): kalender (met tekst, bijvoorbeeld "10" of "1 jan"), munt, pas, huisje, telefoon of vinkje. Hooguit één per scène, niet bij elke scène.
+- Houd "beeld" kort: hooguit ongeveer 70 tekens per scène, anders wordt de letter klein.
+- 3 tot 6 scènes. Elk woord in "beeld" hoort bij één woord in "stem" (alleen het laatste woord mag in meer gesproken woorden uiteenvallen, zoals "duo.nl").
+
 Antwoord met ALLEEN dit JSON-object, zonder uitleg ervoor of erna:
 {
   "titel": "hook als titel",
   "map": "${nr}-soort-kort-onderwerp (kleine letters, koppeltekens)",
   "soort": "weetje | tip | herkenning | bouwupdate | peiling | vraag | oproep",
   "scenes": [
-    { "id": "scene-1", "beeld": "tekst in beeld", "stem": "gesproken tekst", "visueel": "Briefje-stand en beeld" }
+    { "id": "scene-1", "soort": "hook", "klein": "korte regel boven de hook of leeg", "beeld": "tekst in beeld", "stem": "gesproken tekst", "accent": ["woord"], "briefje": "verrast", "icoon": { "soort": "pas" }, "visueel": "korte beschrijving van het beeld" },
+    { "id": "scene-2", "soort": "tekst", "beeld": "...", "stem": "...", "accent": [], "briefje": "wijst" },
+    { "id": "scene-3", "soort": "lijst", "beeld": "alle punten achter elkaar", "punten": ["punt een", "punt twee"], "stem": "...", "icoon": { "soort": "kalender", "tekst": "1 jan" } },
+    { "id": "scene-4", "soort": "bron", "beeld": "Check het op duo.nl", "stem": "Check het op duo punt n l." }
   ],
   (alleen de inhoud: het vaste slot met oproep en eindkaart niet als scène opnemen, dat gaat vanzelf)
   "oproep": true,
@@ -169,7 +197,13 @@ function controleer(s) {
   const fouten = [];
   if (!s.titel) fouten.push("titel ontbreekt");
   if (!Array.isArray(s.scenes) || !s.scenes.length) fouten.push("geen scènes");
-  for (const sc of s.scenes || []) if (!sc.stem || !sc.beeld) fouten.push(`scène ${sc.id} mist stem of beeld`);
+  for (const sc of s.scenes || []) {
+    if (!sc.stem || !sc.beeld) fouten.push(`scène ${sc.id} mist stem of beeld`);
+    if (!["hook", "tekst", "lijst", "bron"].includes(sc.soort)) fouten.push(`scène ${sc.id} heeft geen geldige soort`);
+    if (sc.soort === "lijst" && (!Array.isArray(sc.punten) || sc.punten.length < 2)) fouten.push(`scène ${sc.id} is een lijst zonder punten`);
+  }
+  if (s.scenes?.[0] && s.scenes[0].soort !== "hook") fouten.push("scène 1 moet soort hook hebben");
+  if (!/^\d{2}-[a-z0-9-]+$/.test(s.map || "")) fouten.push("map heeft niet de vorm NN-kleine-letters");
   if (!s.caption) fouten.push("caption ontbreekt");
   if (s.bron_url && !BRONNEN.some((b) => new URL(s.bron_url).hostname.endsWith(b))) fouten.push("bron is geen officiële site");
   for (const f of s.feiten || []) if (f.url && !BRONNEN.some((b) => new URL(f.url).hostname.endsWith(b))) fouten.push(`feit met onofficiële bron: ${f.url}`);
@@ -224,6 +258,68 @@ async function schrijfScript({ aanvraag, nr, versie, afwijzing, oudScriptId }) {
   log(`Script ${nr} v${versie} staat in de studio (${tekens} tekens).`);
 }
 
+// ---------- fase B ----------
+const maker = maakMaker({ VIDEOS, WERK, rest, log, meld, claude, droog });
+const PATCH = (pad, velden) => rest(pad, { method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify(velden) });
+
+// Iets wat moet wachten (Blessing werkt in het project): één keer melden, geen poging tellen.
+async function meldWachten(sleutel, tekst) {
+  const staat = leesStaat();
+  staat.gemeld ||= {};
+  if (staat.gemeld[sleutel]) return;
+  staat.gemeld[sleutel] = Date.now();
+  bewaarStaat(staat);
+  log(tekst);
+  await meld({ titel: "Klus wacht even", tekst });
+}
+
+async function videoKlus(s, a) {
+  // Pakken: script_klaar -> goedgekeurd. Staat hij al op goedgekeurd, dan is dit een nieuwe poging.
+  if (a.status === "script_klaar") {
+    const gepakt = await PATCH(`aanvragen?id=eq.${a.id}&status=eq.script_klaar`, { status: "goedgekeurd", bijgewerkt: new Date().toISOString() });
+    if (!gepakt?.length) return;
+  }
+  const r = await maker.maakVideo(s, a);
+  if (r.wacht) return meldWachten(`video-${s.id}`, r.wacht);
+  if (r.opnieuwGoedkeuren) {
+    // Aangepaste tekst kost meer dan goedgekeurd: nieuwe versie ter goedkeuring.
+    const { script, tekens } = r.opnieuwGoedkeuren;
+    const versie = s.versie + 1;
+    writeFileSync(join(WERK, `script-${s.nr}-v${versie}.json`), JSON.stringify({ ...script, versie, tekens }, null, 2));
+    await rest("scripts", { method: "POST", body: JSON.stringify({
+      aanvraag_id: s.aanvraag_id, nr: s.nr, titel: script.titel, soort: script.soort, tekst: leesbaar(script),
+      caption: script.caption, bron: s.bron, bron_url: s.bron_url, controledatum: s.controledatum, tekens, duur_s: s.duur_s, versie, status: "wacht",
+    }) });
+    await PATCH(`scripts?id=eq.${s.id}`, { status: "vervangen" });
+    await PATCH(`aanvragen?id=eq.${a.id}`, { status: "script_klaar", bijgewerkt: new Date().toISOString() });
+    log(`Aangepaste tekst van script ${s.id} kost ${tekens} tekens (goedgekeurd: ${s.tekens}): nieuwe versie ter goedkeuring.`);
+    return;
+  }
+  if (r.klaar) {
+    await PATCH(`aanvragen?id=eq.${a.id}`, { status: "gemaakt", bijgewerkt: new Date().toISOString() });
+  }
+}
+
+async function feedbackKlus(video, lijst) {
+  const ids = lijst.map((f) => f.id).join(",");
+  await PATCH(`feedback?id=in.(${ids})&status=eq.ontvangen`, { status: "bezig", bijgewerkt: new Date().toISOString() });
+  try {
+    const r = await maker.verwerkFeedback(video, lijst);
+    if (r.wacht) {
+      await PATCH(`feedback?id=in.(${ids})&status=eq.bezig`, { status: "ontvangen" });
+      return meldWachten(`feedback-${ids}`, r.wacht);
+    }
+    if (!r.klaar) return;
+    for (const f of lijst) {
+      const u = (r.uitkomst.feedback || []).find((x) => Number(x.id) === f.id);
+      await PATCH(`feedback?id=eq.${f.id}`, { status: u?.gedaan ? "klaar" : "niet_gedaan", antwoord: (u?.antwoord || "Claude gaf hier geen antwoord op.").slice(0, 1000), bijgewerkt: new Date().toISOString() });
+    }
+  } catch (err) {
+    await PATCH(`feedback?id=in.(${ids})&status=eq.bezig`, { status: "ontvangen" }).catch(() => {});
+    throw err;
+  }
+}
+
 // ---------- welke klus? ----------
 async function volgendeKlus() {
   // 1. Afgewezen script waarvan de aanvraag nog openstaat: nieuwe versie.
@@ -236,7 +332,32 @@ async function volgendeKlus() {
       return { sleutel, doe: () => schrijfScript({ aanvraag: a, nr: s.nr, versie: s.versie + 1, afwijzing: { tekst: s.tekst, reden: s.reden }, oudScriptId: s.id }) };
     }
   }
-  // 2. Nieuwe aanvraag.
+  // 2. Goedgekeurd script: video maken.
+  const goed = await rest("scripts?status=eq.goedgekeurd&aanvraag_id=not.is.null&select=*&order=id");
+  for (const s of goed) {
+    const [a] = await rest(`aanvragen?id=eq.${s.aanvraag_id}&select=*`);
+    if (!a || !["script_klaar", "goedgekeurd"].includes(a.status)) continue;
+    const sleutel = `video-${s.id}`;
+    if ((leesStaat().mislukt[sleutel] || 0) >= MAX_POGINGEN) continue;
+    return { sleutel, doe: () => videoKlus(s, a) };
+  }
+  // 3. Feedback op een video die nog niet online staat: alles van één video in één keer.
+  const fb = await rest("feedback?status=eq.ontvangen&select=*&order=id");
+  if (fb.length) {
+    const videos = await rest("videos?select=nr,titel,caption,status,versie");
+    for (const nr of [...new Set(fb.map((f) => f.video_nr))]) {
+      const video = videos.find((v) => v.nr === nr);
+      const lijst = fb.filter((f) => f.video_nr === nr);
+      if (!video || video.status === "online") {
+        for (const f of lijst) await PATCH(`feedback?id=eq.${f.id}`, { status: "niet_gedaan", antwoord: "Deze video staat al online en wordt niet meer aangepast. Ik neem het mee voor volgende video's.", bijgewerkt: new Date().toISOString() });
+        continue;
+      }
+      const sleutel = `feedback-${lijst.map((f) => f.id).join("-")}`;
+      if ((leesStaat().mislukt[sleutel] || 0) >= MAX_POGINGEN) continue;
+      return { sleutel, doe: () => feedbackKlus(video, lijst) };
+    }
+  }
+  // 4. Nieuwe aanvraag.
   const open = await rest("aanvragen?status=eq.ontvangen&select=*&order=id");
   const a = open.find((x) => (leesStaat().mislukt[`aanvraag-${x.id}`] || 0) < MAX_POGINGEN);
   if (a) {
@@ -262,7 +383,12 @@ try {
     staat.mislukt[klus.sleutel] = (staat.mislukt[klus.sleutel] || 0) + 1;
     bewaarStaat(staat);
     const opnieuw = staat.mislukt[klus.sleutel] < MAX_POGINGEN;
-    await meld({ titel: "Er ging iets mis bij een klus", tekst: `${err.message.slice(0, 200)}\n${opnieuw ? "Ik probeer het over 5 minuten nog één keer." : "Ik stop met deze klus. Start een sessie met Claude Code om het te bekijken."}` });
+    // Feedback die twee keer mislukt: niet laten hangen, maar uitleggen in de studio.
+    if (!opnieuw && klus.sleutel.startsWith("feedback-")) {
+      const ids = klus.sleutel.slice(9).split("-").join(",");
+      await rest(`feedback?id=in.(${ids})&status=in.(ontvangen,bezig)`, { method: "PATCH", body: JSON.stringify({ status: "niet_gedaan", antwoord: `Dit lukte niet automatisch: ${err.message.slice(0, 300)}`, bijgewerkt: new Date().toISOString() }) }).catch(() => {});
+    }
+    await meld({ titel: "Er ging iets mis bij een klus", tekst: `${err.message.slice(0, 200)}\n${opnieuw ? "Ik probeer het straks nog één keer." : "Ik stop met deze klus. Start een sessie met Claude Code om het te bekijken."}` });
   }
 } finally {
   geefSlot();

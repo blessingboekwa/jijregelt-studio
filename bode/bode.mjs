@@ -3,7 +3,7 @@
 // Maakt alleen verbinding naar buiten (Supabase); er wordt niets opengezet.
 //
 //   node bode.mjs              één keer bijwerken
-//   node bode.mjs --blijf      blijven draaien, elke 5 minuten bijwerken
+//   node bode.mjs --blijf      blijven draaien, elke minuut bijwerken
 //   node bode.mjs --droog      alleen laten zien wat er zou gebeuren
 //   node bode.mjs --online 01,02   markeer video's als online (al gepost)
 //   node bode.mjs --werk       toon open feedback, aanvragen en goedgekeurde scripts
@@ -27,7 +27,7 @@ import { maakPoster } from "./posten.mjs";
 const HIER = dirname(fileURLToPath(import.meta.url));
 const VERSIE = "2";
 const STUDIO = "https://studio.jijregelthet.nl";
-const ELKE = 5 * 60 * 1000;
+const ELKE = 60 * 1000; // elke minuut: snel reageren, kost bijna niets
 
 // ---------- instellingen ----------
 function leesEnv() {
@@ -390,7 +390,7 @@ try {
   if (!blijf) process.exit(1);
 }
 if (blijf && onlineArg === null && !werk && !overzicht && aanvraagArg === null && !telegramKoppel && !telegramTest && !pushSleutels) {
-  log("De bode draait. Elke 5 minuten kijkt hij of er iets nieuws is.");
+  log("De bode draait. Elke minuut kijkt hij of er iets nieuws is.");
   const elkeKeer = () => ronde().catch((err) => log(`Fout: ${err.message}`)).finally(startKlus);
   startKlus();
   setInterval(elkeKeer, ELKE);
