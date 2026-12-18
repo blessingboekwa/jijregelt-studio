@@ -7,6 +7,9 @@
 //   node bode.mjs --droog      alleen laten zien wat er zou gebeuren
 //   node bode.mjs --online 01,02   markeer video's als online (al gepost)
 //   node bode.mjs --werk       toon open feedback, aanvragen en goedgekeurde scripts
+//   node bode.mjs --overzicht  kort overzicht van de studio (voor Hermes)
+//   node bode.mjs --aanvraag "onderwerp" [--soort tip] [--datum 2027-01-15] [--toelichting "..."]
+//                              vraag een nieuwe video aan (zoals de knop in de studio)
 //   node bode.mjs --telegram-koppel  zoek je chat-id na /start aan je bot
 //   node bode.mjs --test-melding     stuur één testmelding (app, anders Telegram)
 //   node bode.mjs --push-sleutels    maak eenmalig de sleutels voor meldingen in de app
@@ -53,6 +56,9 @@ const droog = args.includes("--droog");
 const blijf = args.includes("--blijf");
 const onlineArg = args.includes("--online") ? args[args.indexOf("--online") + 1] || "" : null;
 const werk = args.includes("--werk");
+const overzicht = args.includes("--overzicht");
+const aanvraagArg = args.includes("--aanvraag") ? args[args.indexOf("--aanvraag") + 1] || "" : null;
+const waarde = (vlag) => (args.includes(vlag) ? args[args.indexOf(vlag) + 1] || "" : "");
 const telegramKoppel = args.includes("--telegram-koppel");
 const telegramTest = args.includes("--test-melding") || args.includes("--telegram-test");
 const pushSleutels = args.includes("--push-sleutels");
@@ -292,6 +298,41 @@ async function toonWerk() {
   console.log(regels.length ? regels.join("\n\n") : "Niets te doen.");
 }
 
+// Kort overzicht van de studio, zonder geheimen en zonder links die verlopen.
+async function toonOverzicht() {
+  const v = await rest("videos?select=nr,titel,status&order=nr");
+  const sc = (await restOfLeeg("scripts?status=in.(wacht,goedgekeurd)&select=id,nr,titel,status&order=id")) || [];
+  const av = (await restOfLeeg("aanvragen?status=in.(nieuw,ontvangen,script_klaar)&select=id,onderwerp,soort,status&order=id")) || [];
+  const fb = (await restOfLeeg("feedback?status=in.(nieuw,ontvangen,bezig)&select=id,video_nr,tekst&order=id")) || [];
+  const groep = (st) => v.filter((x) => st.includes(x.status)).map((x) => `${x.nr} ${x.titel}`);
+  const regels = [
+    `Wacht op Blessing (video's): ${groep(["wacht", "aangepast"]).join("; ") || "geen"}`,
+    `Wacht op Blessing (scripts): ${sc.filter((s) => s.status === "wacht").map((s) => `${s.nr} ${s.titel}`).join("; ") || "geen"}`,
+    `Goedgekeurd, nog niet online: ${groep(["goedgekeurd"]).join("; ") || "geen"}`,
+    `Online: ${groep(["online"]).map((x) => x.split(" ")[0]).join(", ") || "geen"}`,
+    `Aanvragen in behandeling: ${av.map((a) => `${a.onderwerp} (${a.soort}, ${a.status})`).join("; ") || "geen"}`,
+    `Open feedback: ${fb.map((f) => `video ${f.video_nr}: ${f.tekst.slice(0, 80)}`).join("; ") || "geen"}`,
+    `Studio: ${STUDIO}`,
+  ];
+  console.log(regels.join("\n"));
+}
+
+// Nieuwe video aanvragen, net als de knop in de studio. De klusjesman maakt er een script van.
+async function maakAanvraag(onderwerp) {
+  onderwerp = onderwerp.trim();
+  const soort = waarde("--soort") || "anders";
+  const SOORTEN_OK = ["weetje", "tip", "herkenning", "bouwupdate", "peiling", "anders"];
+  if (onderwerp.length < 3 || onderwerp.length > 200) stop("Geef een onderwerp van 3 tot 200 tekens.");
+  if (!SOORTEN_OK.includes(soort)) stop(`Soort moet een van deze zijn: ${SOORTEN_OK.join(", ")}.`);
+  const datum = waarde("--datum");
+  if (datum && !/^\d{4}-\d{2}-\d{2}$/.test(datum)) stop("Datum als JJJJ-MM-DD.");
+  const rij = { onderwerp, soort, postdatum: datum || null, toelichting: waarde("--toelichting").slice(0, 2000) || null, status: "nieuw" };
+  if (droog) return console.log("(droog) Aanvraag:", JSON.stringify(rij));
+  await rest("aanvragen", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(rij) });
+  log(`Aanvraag gemaakt via de opdrachtregel: ${onderwerp}`);
+  console.log("Aanvraag staat in de studio. Binnen een paar minuten komt er een script.");
+}
+
 // Na /start aan je bot: chat-id opzoeken en in .env zetten (zonder de token te tonen).
 async function koppelTelegram() {
   if (!cfg.telegramToken) stop("TELEGRAM_TOKEN ontbreekt in bode/.env.");
@@ -333,6 +374,8 @@ async function markeerOnline(lijst) {
 try {
   if (onlineArg !== null) await markeerOnline(onlineArg);
   else if (werk) await toonWerk();
+  else if (overzicht) await toonOverzicht();
+  else if (aanvraagArg !== null) await maakAanvraag(aanvraagArg);
   else if (telegramKoppel) await koppelTelegram();
   else if (telegramTest) console.log((await meld({ titel: "Test vanuit de studio", tekst: "Meldingen werken." })) ? "Testmelding verstuurd." : "Niet verstuurd.");
   else if (pushSleutels) maakPushSleutels();
@@ -341,7 +384,7 @@ try {
   log(`Fout: ${err.message}`);
   if (!blijf) process.exit(1);
 }
-if (blijf && onlineArg === null && !werk && !telegramKoppel && !telegramTest && !pushSleutels) {
+if (blijf && onlineArg === null && !werk && !overzicht && aanvraagArg === null && !telegramKoppel && !telegramTest && !pushSleutels) {
   log("De bode draait. Elke 5 minuten kijkt hij of er iets nieuws is.");
   const elkeKeer = () => ronde().catch((err) => log(`Fout: ${err.message}`)).finally(startKlus);
   startKlus();
