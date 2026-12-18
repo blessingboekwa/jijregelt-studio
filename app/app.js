@@ -243,6 +243,73 @@ function sectie(titel, kaarten, leeg) {
     kaarten.length ? kaarten : el("p", { class: "leeg" }, leeg));
 }
 
+// ---------- meldingen in de app (Web Push) ----------
+// Op de iPhone werkt dit alleen als de studio op het beginscherm staat.
+const pushKan = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && !!cfg.pushSleutel;
+const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+const losseApp = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+let pushAan = false;
+
+function sleutelBytes(b64) {
+  const s = (b64 + "=".repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+}
+async function controleerPush() {
+  if (!pushKan || demo || Notification.permission !== "granted") return (pushAan = false);
+  const reg = await navigator.serviceWorker.getRegistration();
+  pushAan = !!(reg && (await reg.pushManager.getSubscription()));
+  return pushAan;
+}
+async function zetPushAan(knop) {
+  knop.disabled = true;
+  try {
+    if ((await Notification.requestPermission()) !== "granted") {
+      melding("Meldingen staan uit. Zet ze aan bij Instellingen > Meldingen.");
+      return;
+    }
+    const reg = await navigator.serviceWorker.ready;
+    const abo = (await reg.pushManager.getSubscription())
+      || (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: sleutelBytes(cfg.pushSleutel) }));
+    const j = abo.toJSON();
+    const apparaat = ios ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android" : "Computer";
+    const { error } = await sb.from("push_abonnementen").insert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, apparaat });
+    if (error && error.code !== "23505") throw error; // 23505: dit toestel stond er al
+    pushAan = true;
+    melding("Meldingen staan aan op dit toestel.");
+    route();
+  } catch (err) {
+    console.error(err);
+    melding("Meldingen aanzetten lukte niet. Probeer het opnieuw.");
+  } finally {
+    knop.disabled = false;
+  }
+}
+async function zetPushUit() {
+  const reg = await navigator.serviceWorker.getRegistration();
+  const abo = reg && (await reg.pushManager.getSubscription());
+  if (abo) {
+    await sb.from("push_abonnementen").delete().eq("endpoint", abo.endpoint);
+    await abo.unsubscribe();
+  }
+  pushAan = false;
+  melding("Meldingen staan uit op dit toestel.");
+  route();
+}
+function meldingenBlok() {
+  if (demo) return null;
+  if (ios && !losseApp) {
+    return el("div", { class: "blok vast push" },
+      el("strong", {}, "Meldingen krijgen?"),
+      el("p", { class: "uitleg" }, "Zet de studio eerst op je beginscherm: tik op de deelknop en kies Zet op beginscherm. Open hem daarna vanaf je beginscherm."));
+  }
+  if (!pushKan || pushAan) return null;
+  const knop = el("button", { class: "knop", type: "button", onclick: () => zetPushAan(knop) }, "Meldingen aanzetten");
+  return el("div", { class: "blok vast push" },
+    el("strong", {}, "Krijg een melding als er iets klaarstaat"),
+    el("p", { class: "uitleg" }, "Een script, een video of een aanpassing. Tikken opent meteen de studio."),
+    knop);
+}
+
 function startScherm() {
   const wachtScripts = scripts.filter((s) => s.status === "wacht");
   const wachtVideos = videos.filter((v) => v.status === "wacht" || v.status === "aangepast");
@@ -251,6 +318,7 @@ function startScherm() {
   const online = videos.filter((v) => v.status === "online");
   const breed = matchMedia("(min-width: 900px)").matches;
   toon(
+    meldingenBlok(),
     el("a", { class: "knop aanvraag-knop", href: "#/aanvragen" }, "+ Nieuwe video aanvragen"),
     el("div", { class: "kolommen" },
       el("div", {},
@@ -261,6 +329,7 @@ function startScherm() {
       el("details", { class: "dicht", open: breed }, el("summary", {}, `Online (${online.length})`),
         sectie("Online", online.map(kaartVideo), "Nog niets gemarkeerd als online."))),
     demo ? el("p", { class: "uitleg" }, "Voorbeeldweergave: niets wordt echt opgeslagen.") : null,
+    !demo && pushAan ? el("button", { class: "uitlog", type: "button", onclick: zetPushUit }, "Meldingen uitzetten op dit toestel") : null,
     !demo ? el("button", { class: "uitlog", type: "button", onclick: uitloggen }, "Uitloggen") : null,
   );
 }
@@ -601,6 +670,7 @@ async function start() {
       el("button", { class: "uitlog", type: "button", onclick: uitloggen }, "Uitloggen"));
   }
   laadLaptop();
+  await controleerPush().catch(() => {});
   await route();
   if (!demo && !start.live) {
     start.live = true;
@@ -618,7 +688,11 @@ document.addEventListener("visibilitychange", () => {
   laadLaptop();
   verversStil();
 });
-if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
+if ("serviceWorker" in navigator && isSecureContext) navigator.serviceWorker.register("sw.js");
+// Tik op een melding terwijl de studio al open is: de service worker zegt waarheen.
+navigator.serviceWorker?.addEventListener("message", (e) => {
+  if (e.data?.type === "open" && typeof e.data.pad === "string" && e.data.pad.startsWith("#/")) location.hash = e.data.pad;
+});
 start();
 
 // ---------- voorbeeldgegevens (alleen lokaal) ----------

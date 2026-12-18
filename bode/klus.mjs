@@ -15,6 +15,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, a
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
+import { maakMelder } from "./melden.mjs";
 
 const HIER = dirname(fileURLToPath(import.meta.url));
 const STUDIO = "https://studio.jijregelthet.nl";
@@ -53,14 +54,11 @@ async function rest(pad, opties = {}) {
   if (!r.ok) throw new Error(`${opties.method || "GET"} ${pad.split("?")[0]}: ${r.status} ${t.slice(0, 200)}`);
   return t ? JSON.parse(t) : null;
 }
-async function telegram(tekst) {
-  if (droog || !env.TELEGRAM_TOKEN || !env.TELEGRAM_CHAT_ID) return;
-  await fetch(`https://api.telegram.org/bot${env.TELEGRAM_TOKEN}/sendMessage`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: tekst, disable_web_page_preview: true }),
-  }).catch(() => {});
-}
+const meld = maakMelder({
+  url: URL_, sleutel: SLEUTEL, studio: STUDIO,
+  vapidPubliek: env.VAPID_PUBLIEK, vapidPrive: env.VAPID_PRIVE,
+  telegramToken: env.TELEGRAM_TOKEN, telegramChat: env.TELEGRAM_CHAT_ID,
+}, log, droog);
 // Eigen staat (klus-staat.json): hoe vaak een klus mislukte. Los van de
 // staat.json van de bode, zodat ze elkaars gegevens niet overschrijven.
 const KSTAAT = join(HIER, "klus-staat.json");
@@ -264,7 +262,7 @@ try {
     staat.mislukt[klus.sleutel] = (staat.mislukt[klus.sleutel] || 0) + 1;
     bewaarStaat(staat);
     const opnieuw = staat.mislukt[klus.sleutel] < MAX_POGINGEN;
-    await telegram(`Er ging iets mis bij een klus: ${err.message.slice(0, 300)}\n${opnieuw ? "Ik probeer het over 5 minuten nog één keer." : "Ik stop met deze klus. Start een sessie met Claude Code om het te bekijken."}`);
+    await meld({ titel: "Er ging iets mis bij een klus", tekst: `${err.message.slice(0, 200)}\n${opnieuw ? "Ik probeer het over 5 minuten nog één keer." : "Ik stop met deze klus. Start een sessie met Claude Code om het te bekijken."}` });
   }
 } finally {
   geefSlot();

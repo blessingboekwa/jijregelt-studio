@@ -1,7 +1,7 @@
-// Service worker: bewaart alleen de app zelf (HTML, CSS, JS, lettertypen,
+// Service worker: toont meldingen van de bode en bewaart alleen de app zelf (HTML, CSS, JS, lettertypen,
 // iconen), zodat de studio snel opent. Video's, stills en gegevens van
 // Supabase gaan altijd rechtstreeks en worden nooit bewaard.
-const VERSIE = "studio-v2";
+const VERSIE = "studio-v3";
 const SCHIL = [
   "./", "index.html", "app.css", "app.js", "config.js", "manifest.webmanifest",
   "vendor/supabase-2.120.1.js", "fonts/SpaceGrotesk-Regular.woff2", "fonts/SpaceGrotesk-Bold.woff2",
@@ -35,4 +35,36 @@ self.addEventListener("fetch", (e) => {
       })
       .catch(() => caches.match(e.request).then((r) => r || caches.match("index.html"))),
   );
+});
+
+// ---------- meldingen ----------
+// De bode stuurt { titel, tekst, pad }. Elke melding wordt getoond (verplicht op de iPhone).
+self.addEventListener("push", (e) => {
+  let b = {};
+  try { b = e.data ? e.data.json() : {}; } catch { b = { titel: e.data ? e.data.text() : "" }; }
+  const pad = typeof b.pad === "string" && b.pad.startsWith("#/") ? b.pad : "";
+  e.waitUntil(self.registration.showNotification(b.titel || "Jij regelt 't studio", {
+    body: b.tekst || "",
+    icon: "icons/icon-192.png",
+    badge: "icons/icon-192.png",
+    tag: pad || undefined,
+    data: { pad },
+  }));
+});
+
+// Tik op de melding: open de studio op de goede plek (of gebruik het open venster).
+self.addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  const pad = e.notification.data?.pad || "";
+  const doel = new URL(`./${pad}`, self.registration.scope).href;
+  e.waitUntil((async () => {
+    const vensters = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    const open = vensters.find((v) => v.url.startsWith(self.registration.scope));
+    if (open) {
+      await open.focus();
+      open.postMessage({ type: "open", pad });
+      return;
+    }
+    await self.clients.openWindow(doel);
+  })());
 });

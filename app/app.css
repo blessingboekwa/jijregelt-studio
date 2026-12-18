@@ -119,3 +119,7 @@ a.knop { text-decoration: none; }
 .antwoord { margin: 0; font-size: 13px; color: var(--muted); white-space: pre-wrap; }
 .link { color: var(--accent); text-decoration: underline; }
 .rechts .sectie { margin-top: 10px; }
+
+/* meldingen */
+.blok.push { display: flex; flex-direction: column; gap: 8px; white-space: normal; margin-bottom: 12px; }
+.blok.push .knop { min-height: 44px; font-size: 16px; }

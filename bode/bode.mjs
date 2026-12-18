@@ -8,7 +8,8 @@
 //   node bode.mjs --online 01,02   markeer video's als online (al gepost)
 //   node bode.mjs --werk       toon open feedback, aanvragen en goedgekeurde scripts
 //   node bode.mjs --telegram-koppel  zoek je chat-id na /start aan je bot
-//   node bode.mjs --telegram-test    stuur één testbericht
+//   node bode.mjs --test-melding     stuur één testmelding (app, anders Telegram)
+//   node bode.mjs --push-sleutels    maak eenmalig de sleutels voor meldingen in de app
 //
 // Instellingen in bode/.env (zie .env.voorbeeld). De geheime sleutel komt
 // nooit in de app, in git of in het logboek.
@@ -17,6 +18,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { maakMelder, maakVapidSleutels } from "./melden.mjs";
 
 const HIER = dirname(fileURLToPath(import.meta.url));
 const VERSIE = "2";
@@ -41,6 +43,8 @@ function leesEnv() {
     out: resolve(HIER, env.VIDEOS_MAP || "../../tiktok-videos/out"),
     telegramToken: env.TELEGRAM_TOKEN && !env.TELEGRAM_TOKEN.includes("JOUW") ? env.TELEGRAM_TOKEN : null,
     telegramChat: env.TELEGRAM_CHAT_ID || null,
+    vapidPubliek: env.VAPID_PUBLIEK || null,
+    vapidPrive: env.VAPID_PRIVE || null,
   };
 }
 
@@ -50,7 +54,8 @@ const blijf = args.includes("--blijf");
 const onlineArg = args.includes("--online") ? args[args.indexOf("--online") + 1] || "" : null;
 const werk = args.includes("--werk");
 const telegramKoppel = args.includes("--telegram-koppel");
-const telegramTest = args.includes("--telegram-test");
+const telegramTest = args.includes("--test-melding") || args.includes("--telegram-test");
+const pushSleutels = args.includes("--push-sleutels");
 const cfg = leesEnv();
 
 // ---------- logboek ----------
@@ -100,7 +105,7 @@ async function restOfLeeg(pad, opties) {
   }
 }
 
-// ---------- Telegram (alleen naar jouw eigen chat) ----------
+// ---------- meldingen (app op je toestellen, anders Telegram) ----------
 const STAAT = join(HIER, "staat.json");
 function leesStaat() {
   try {
@@ -113,28 +118,12 @@ function bewaarStaat(staat) {
   staat.gemeld = staat.gemeld.slice(-500);
   if (!droog) writeFileSync(STAAT, JSON.stringify(staat, null, 2));
 }
-async function telegram(tekst) {
-  if (!cfg.telegramToken || !cfg.telegramChat) return false;
-  if (droog) {
-    log(`(droog) Telegram: ${tekst.split("\n")[0]}`);
-    return true;
-  }
-  const r = await fetch(`https://api.telegram.org/bot${cfg.telegramToken}/sendMessage`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: cfg.telegramChat, text: tekst, disable_web_page_preview: true }),
-  });
-  if (!r.ok) {
-    log(`Telegram-bericht lukte niet (${r.status}).`);
-    return false;
-  }
-  return true;
-}
+const meld = maakMelder({ ...cfg, studio: STUDIO }, log, droog);
+
 // Meld iets één keer (onthoudt wat al gemeld is in staat.json).
-async function meldEenKeer(staat, sleutel, tekst) {
+async function meldEenKeer(staat, sleutel, bericht) {
   if (staat.gemeld.includes(sleutel)) return;
-  if (await telegram(tekst)) staat.gemeld.push(sleutel);
-  else if (!cfg.telegramToken) staat.gemeld.push(sleutel); // geen Telegram ingesteld: niet later alsnog spammen
+  if (await meld(bericht)) staat.gemeld.push(sleutel);
 }
 
 // ---------- wat staat er op de laptop ----------
@@ -230,7 +219,7 @@ async function ronde() {
     });
     if (!eersteKeer) {
       await meldEenKeer(staat, `video-${lv.nr}-v${versie}`,
-        `${oud ? `Nieuwe versie van video ${lv.nr}` : `Video ${lv.nr} staat klaar`}: ${lv.titel}\nBekijk en keur goed: ${STUDIO}/#/video/${lv.nr}`);
+        { titel: oud ? `Nieuwe versie van video ${lv.nr}` : `Video ${lv.nr} staat klaar`, tekst: `${lv.titel}\nBekijk en keur goed.`, pad: `#/video/${lv.nr}` });
     }
     veranderd++;
   }
@@ -266,16 +255,16 @@ async function fase2(staat) {
     const delen = [];
     if (nieuweFb.length) delen.push(`${nieuweFb.length} keer feedback`);
     if (nieuweAv.length) delen.push(`${nieuweAv.length} aanvraag${nieuweAv.length > 1 ? "en" : ""}`);
-    await telegram(`Ontvangen op je laptop: ${delen.join(" en ")}. Claude pakt het op.`);
+    await meld({ titel: `Ontvangen: ${delen.join(" en ")}`, tekst: "Claude pakt het op." });
   }
   // Wat Claude klaarzet, één keer melden.
   for (const s of (await restOfLeeg("scripts?status=eq.wacht&select=id,titel,versie,tekens,duur_s")) || []) {
     const extra = s.tekens ? `\n${s.tekens} tekens stem${s.duur_s ? `, ongeveer ${String(s.duur_s).replace(".", ",")} s` : ""}.` : "";
-    await meldEenKeer(staat, `script-${s.id}`, `Script klaar${s.versie > 1 ? ` (versie ${s.versie})` : ""}: ${s.titel}${extra}\nLees en keur goed: ${STUDIO}/#/script/${s.id}`);
+    await meldEenKeer(staat, `script-${s.id}`, { titel: `Script klaar${s.versie > 1 ? ` (versie ${s.versie})` : ""}`, tekst: `${s.titel}${extra}`, pad: `#/script/${s.id}` });
   }
   for (const f of (await restOfLeeg("feedback?status=in.(klaar,niet_gedaan)&select=id,video_nr,status")) || []) {
     await meldEenKeer(staat, `feedback-${f.id}-${f.status}`,
-      `${f.status === "klaar" ? "Aanpassing klaar" : "Feedback bekeken (niet aangepast)"} bij video ${f.video_nr}\n${STUDIO}/#/video/${f.video_nr}`);
+      { titel: f.status === "klaar" ? `Aanpassing klaar bij video ${f.video_nr}` : `Feedback bij video ${f.video_nr} bekeken`, tekst: f.status === "klaar" ? "Bekijk de nieuwe versie." : "Niet aangepast. Lees waarom in de studio.", pad: `#/video/${f.video_nr}` });
   }
 }
 
@@ -318,6 +307,21 @@ async function koppelTelegram() {
   console.log(`Gekoppeld aan de chat van ${chats[0].first_name || "jou"}.`);
 }
 
+// Eenmalig: sleutelpaar voor meldingen. Het geheime deel gaat alleen in .env;
+// het openbare deel hoort in app/config.js (pushSleutel).
+function maakPushSleutels() {
+  const pad = join(HIER, ".env");
+  let env = readFileSync(pad, "utf8");
+  if (/^VAPID_PRIVE=.+$/m.test(env)) {
+    console.log("Er zijn al sleutels. Openbare sleutel:", (env.match(/^VAPID_PUBLIEK=(.*)$/m) || [])[1]);
+    return;
+  }
+  const { publiek, prive } = maakVapidSleutels();
+  env = env.replace(/\s*$/, `\nVAPID_PUBLIEK=${publiek}\nVAPID_PRIVE=${prive}\n`);
+  writeFileSync(pad, env);
+  console.log("Sleutels gemaakt. Openbare sleutel (voor app/config.js):", publiek);
+}
+
 async function markeerOnline(lijst) {
   const nrs = lijst.split(",").map((s) => s.trim()).filter((s) => /^\d{2,3}$/.test(s));
   if (!nrs.length) stop("Gebruik: node bode.mjs --online 01,02,03");
@@ -330,13 +334,14 @@ try {
   if (onlineArg !== null) await markeerOnline(onlineArg);
   else if (werk) await toonWerk();
   else if (telegramKoppel) await koppelTelegram();
-  else if (telegramTest) console.log((await telegram(`Test vanuit de studio. Werkt! ${STUDIO}`)) ? "Testbericht verstuurd." : "Niet verstuurd: Telegram is nog niet ingesteld.");
+  else if (telegramTest) console.log((await meld({ titel: "Test vanuit de studio", tekst: "Meldingen werken." })) ? "Testmelding verstuurd." : "Niet verstuurd.");
+  else if (pushSleutels) maakPushSleutels();
   else await ronde();
 } catch (err) {
   log(`Fout: ${err.message}`);
   if (!blijf) process.exit(1);
 }
-if (blijf && onlineArg === null && !werk && !telegramKoppel && !telegramTest) {
+if (blijf && onlineArg === null && !werk && !telegramKoppel && !telegramTest && !pushSleutels) {
   log("De bode draait. Elke 5 minuten kijkt hij of er iets nieuws is.");
   const elkeKeer = () => ronde().catch((err) => log(`Fout: ${err.message}`)).finally(startKlus);
   startKlus();
