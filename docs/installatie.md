@@ -71,3 +71,12 @@ Taak "Jij regelt t studio - bode" in Windows Taakplanner start `bode/start-bode.
 - Video's en stills staan in een privé opslag; links verlopen na een uur.
 - De app laadt alleen eigen bestanden en praat alleen met Supabase (Content Security Policy).
 - De laptop maakt alleen verbinding naar buiten.
+
+## Fase 2: feedback, aanvragen en Telegram
+
+1. **Database (Claude, met akkoord):** `supabase/fase2.sql` in de SQL Editor draaien. Alleen toevoegingen; fase 1 blijft werken.
+2. **Telegram-bot (jij, 2 minuten):** zoek in Telegram **@BotFather**, stuur `/newbot`, kies een naam (bijv. "Jij regelt 't studio") en een gebruikersnaam die op `bot` eindigt. Je krijgt een token. Claude zet die via het klembord in `bode/.env` (niet in de chat plakken).
+3. **Koppelen:** open je nieuwe bot in Telegram en stuur `/start`. Claude draait `node bode/bode.mjs --telegram-koppel` en daarna `--telegram-test`.
+4. **Online zetten (Claude, met akkoord):** branch `fase-2` samenvoegen met `main`; GitHub Pages zet de nieuwe app online.
+
+Berichten gaan alleen naar jouw eigen chat en bevatten alleen links naar de studio, nooit naar video's zelf.

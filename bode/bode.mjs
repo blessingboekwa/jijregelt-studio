@@ -6,17 +6,21 @@
 //   node bode.mjs --blijf      blijven draaien, elke 5 minuten bijwerken
 //   node bode.mjs --droog      alleen laten zien wat er zou gebeuren
 //   node bode.mjs --online 01,02   markeer video's als online (al gepost)
+//   node bode.mjs --werk       toon open feedback, aanvragen en goedgekeurde scripts
+//   node bode.mjs --telegram-koppel  zoek je chat-id na /start aan je bot
+//   node bode.mjs --telegram-test    stuur één testbericht
 //
 // Instellingen in bode/.env (zie .env.voorbeeld). De geheime sleutel komt
 // nooit in de app, in git of in het logboek.
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HIER = dirname(fileURLToPath(import.meta.url));
-const VERSIE = "1";
+const VERSIE = "2";
+const STUDIO = "https://studio.jijregelthet.nl";
 const ELKE = 5 * 60 * 1000;
 
 // ---------- instellingen ----------
@@ -35,6 +39,8 @@ function leesEnv() {
     url: env.SUPABASE_URL.replace(/\/$/, ""),
     sleutel: env.SUPABASE_GEHEIME_SLEUTEL,
     out: resolve(HIER, env.VIDEOS_MAP || "../../tiktok-videos/out"),
+    telegramToken: env.TELEGRAM_TOKEN && !env.TELEGRAM_TOKEN.includes("JOUW") ? env.TELEGRAM_TOKEN : null,
+    telegramChat: env.TELEGRAM_CHAT_ID || null,
   };
 }
 
@@ -42,6 +48,9 @@ const args = process.argv.slice(2);
 const droog = args.includes("--droog");
 const blijf = args.includes("--blijf");
 const onlineArg = args.includes("--online") ? args[args.indexOf("--online") + 1] || "" : null;
+const werk = args.includes("--werk");
+const telegramKoppel = args.includes("--telegram-koppel");
+const telegramTest = args.includes("--telegram-test");
 const cfg = leesEnv();
 
 // ---------- logboek ----------
@@ -79,6 +88,53 @@ async function upload(pad, bestand, type) {
     headers: { "Content-Type": type, "x-upsert": "true", "Cache-Control": "max-age=3600" },
     body: readFileSync(bestand),
   });
+}
+
+// Fase 2-tabellen bestaan misschien nog niet: dan stil overslaan.
+async function restOfLeeg(pad, opties) {
+  try {
+    return await rest(pad, opties);
+  } catch (err) {
+    if (/ 404 | PGRST205|42P01/.test(err.message)) return null;
+    throw err;
+  }
+}
+
+// ---------- Telegram (alleen naar jouw eigen chat) ----------
+const STAAT = join(HIER, "staat.json");
+function leesStaat() {
+  try {
+    return JSON.parse(readFileSync(STAAT, "utf8"));
+  } catch {
+    return { gemeld: [] };
+  }
+}
+function bewaarStaat(staat) {
+  staat.gemeld = staat.gemeld.slice(-500);
+  if (!droog) writeFileSync(STAAT, JSON.stringify(staat, null, 2));
+}
+async function telegram(tekst) {
+  if (!cfg.telegramToken || !cfg.telegramChat) return false;
+  if (droog) {
+    log(`(droog) Telegram: ${tekst.split("\n")[0]}`);
+    return true;
+  }
+  const r = await fetch(`https://api.telegram.org/bot${cfg.telegramToken}/sendMessage`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chat_id: cfg.telegramChat, text: tekst, disable_web_page_preview: true }),
+  });
+  if (!r.ok) {
+    log(`Telegram-bericht lukte niet (${r.status}).`);
+    return false;
+  }
+  return true;
+}
+// Meld iets één keer (onthoudt wat al gemeld is in staat.json).
+async function meldEenKeer(staat, sleutel, tekst) {
+  if (staat.gemeld.includes(sleutel)) return;
+  if (await telegram(tekst)) staat.gemeld.push(sleutel);
+  else if (!cfg.telegramToken) staat.gemeld.push(sleutel); // geen Telegram ingesteld: niet later alsnog spammen
 }
 
 // ---------- wat staat er op de laptop ----------
@@ -121,7 +177,9 @@ function lokaleVideos() {
 
 // ---------- bijwerken ----------
 async function ronde() {
+  const staat = leesStaat();
   const online = await rest("videos?select=nr,titel,caption,duur_s,versie,status,bestand_hash");
+  const eersteKeer = online.length === 0; // eerste import: geen 17 berichten sturen
   const perNr = Object.fromEntries(online.map((v) => [v.nr, v]));
   let veranderd = 0;
 
@@ -170,8 +228,15 @@ async function ronde() {
       headers: { "Content-Type": "application/json", Prefer: "resolution=merge-duplicates" },
       body: JSON.stringify(rij),
     });
+    if (!eersteKeer) {
+      await meldEenKeer(staat, `video-${lv.nr}-v${versie}`,
+        `${oud ? `Nieuwe versie van video ${lv.nr}` : `Video ${lv.nr} staat klaar`}: ${lv.titel}\nBekijk en keur goed: ${STUDIO}/#/video/${lv.nr}`);
+    }
     veranderd++;
   }
+
+  await fase2(staat);
+  bewaarStaat(staat);
 
   if (!droog) {
     await rest("bode_status", {
@@ -181,6 +246,64 @@ async function ronde() {
     });
   }
   if (veranderd || droog) log(`Klaar: ${veranderd} bijgewerkt.`);
+}
+
+// Feedback en aanvragen oppakken; melden wat klaar is.
+async function fase2(staat) {
+  const json = { "Content-Type": "application/json" };
+  const nieuweFb = await restOfLeeg("feedback?status=eq.nieuw&select=id,video_nr,over,tijdstip_s,tekst&order=id");
+  if (nieuweFb === null) return; // fase 2 nog niet in de database
+  for (const f of nieuweFb) {
+    log(`Feedback ${f.id} op video ${f.video_nr} ontvangen.`);
+    if (!droog) await rest(`feedback?id=eq.${f.id}&status=eq.nieuw`, { method: "PATCH", headers: json, body: JSON.stringify({ status: "ontvangen", bijgewerkt: new Date().toISOString() }) });
+  }
+  const nieuweAv = (await restOfLeeg("aanvragen?status=eq.nieuw&select=id,onderwerp,soort&order=id")) || [];
+  for (const a of nieuweAv) {
+    log(`Aanvraag ${a.id} ontvangen: ${a.onderwerp}`);
+    if (!droog) await rest(`aanvragen?id=eq.${a.id}&status=eq.nieuw`, { method: "PATCH", headers: json, body: JSON.stringify({ status: "ontvangen", bijgewerkt: new Date().toISOString() }) });
+  }
+  if (nieuweFb.length || nieuweAv.length) {
+    const delen = [];
+    if (nieuweFb.length) delen.push(`${nieuweFb.length} keer feedback`);
+    if (nieuweAv.length) delen.push(`${nieuweAv.length} aanvraag${nieuweAv.length > 1 ? "en" : ""}`);
+    await telegram(`Ontvangen op je laptop: ${delen.join(" en ")}. Claude pakt het op.`);
+  }
+  // Wat Claude klaarzet, één keer melden.
+  for (const s of (await restOfLeeg("scripts?status=eq.wacht&select=id,titel")) || []) {
+    await meldEenKeer(staat, `script-${s.id}`, `Script klaar: ${s.titel}\nLees en keur goed: ${STUDIO}/#/script/${s.id}`);
+  }
+  for (const f of (await restOfLeeg("feedback?status=in.(klaar,niet_gedaan)&select=id,video_nr,status")) || []) {
+    await meldEenKeer(staat, `feedback-${f.id}-${f.status}`,
+      `${f.status === "klaar" ? "Aanpassing klaar" : "Feedback bekeken (niet aangepast)"} bij video ${f.video_nr}\n${STUDIO}/#/video/${f.video_nr}`);
+  }
+}
+
+// Overzicht voor Claude: wat ligt er klaar om te doen?
+async function toonWerk() {
+  const fb = await restOfLeeg("feedback?status=in.(nieuw,ontvangen,bezig)&select=*&order=id");
+  if (fb === null) stop("Fase 2 staat nog niet in de database (supabase/fase2.sql).");
+  const av = await rest("aanvragen?status=in.(nieuw,ontvangen)&select=*&order=id");
+  const sc = await rest("scripts?status=in.(goedgekeurd,afgewezen)&select=*&order=id");
+  const regels = [];
+  for (const f of fb) regels.push(`FEEDBACK ${f.id} · video ${f.video_nr} v${f.versie} · ${f.over === "caption" ? "caption" : `bij ${f.tijdstip_s}s`} · ${f.status}\n  ${f.tekst}`);
+  for (const a of av) regels.push(`AANVRAAG ${a.id} · ${a.soort}${a.postdatum ? ` · posten ${a.postdatum}` : ""} · ${a.status}\n  ${a.onderwerp}${a.toelichting ? `\n  ${a.toelichting}` : ""}`);
+  for (const s of sc) regels.push(`SCRIPT ${s.id} · ${s.titel} · ${s.status}${s.reden ? `\n  reden: ${s.reden}` : ""}${s.aangepaste_tekst ? "\n  (met aanpassing van Blessing)" : ""}`);
+  console.log(regels.length ? regels.join("\n\n") : "Niets te doen.");
+}
+
+// Na /start aan je bot: chat-id opzoeken en in .env zetten (zonder de token te tonen).
+async function koppelTelegram() {
+  if (!cfg.telegramToken) stop("TELEGRAM_TOKEN ontbreekt in bode/.env.");
+  const r = await fetch(`https://api.telegram.org/bot${cfg.telegramToken}/getUpdates`);
+  const data = await r.json();
+  if (!data.ok) stop("Telegram gaf een fout. Klopt de token?");
+  const chats = [...new Map(data.result.map((u) => u.message?.chat).filter((c) => c && c.type === "private").map((c) => [c.id, c])).values()];
+  if (chats.length !== 1) stop(chats.length ? `Meer dan één chat gevonden (${chats.length}); stuur /start alleen vanaf je eigen account.` : "Geen chat gevonden. Stuur eerst /start aan je bot in Telegram.");
+  const pad = join(HIER, ".env");
+  let env = readFileSync(pad, "utf8");
+  env = /^TELEGRAM_CHAT_ID=.*$/m.test(env) ? env.replace(/^TELEGRAM_CHAT_ID=.*$/m, `TELEGRAM_CHAT_ID=${chats[0].id}`) : env.replace(/\s*$/, `\nTELEGRAM_CHAT_ID=${chats[0].id}\n`);
+  writeFileSync(pad, env);
+  console.log(`Gekoppeld aan de chat van ${chats[0].first_name || "jou"}.`);
 }
 
 async function markeerOnline(lijst) {
@@ -193,12 +316,15 @@ async function markeerOnline(lijst) {
 // ---------- starten ----------
 try {
   if (onlineArg !== null) await markeerOnline(onlineArg);
+  else if (werk) await toonWerk();
+  else if (telegramKoppel) await koppelTelegram();
+  else if (telegramTest) console.log((await telegram(`Test vanuit de studio. Werkt! ${STUDIO}`)) ? "Testbericht verstuurd." : "Niet verstuurd: Telegram is nog niet ingesteld.");
   else await ronde();
 } catch (err) {
   log(`Fout: ${err.message}`);
   if (!blijf) process.exit(1);
 }
-if (blijf) {
+if (blijf && onlineArg === null && !werk && !telegramKoppel && !telegramTest) {
   log("De bode draait. Elke 5 minuten kijkt hij of er iets nieuws is.");
   setInterval(() => ronde().catch((err) => log(`Fout: ${err.message}`)), ELKE);
 }

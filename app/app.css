@@ -88,3 +88,34 @@ h2 .tel { font-weight: 400; color: var(--muted); font-size: 14px; }
 
 .melding { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 20px); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: calc(100% - 40px); z-index: 3; }
 .uitlog { background: none; border: 0; color: var(--muted); text-decoration: underline; padding: 12px 0; font-size: 14px; }
+
+/* Fase 2: feedback, aanvragen, scripts */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip.script { background: #E9C2FF; }
+.kaart .geen.icoon { display: flex; align-items: center; justify-content: center; font-size: 22px; background: transparent; border: 2px dashed var(--line); }
+div.kaart { cursor: default; }
+.aanvraag-knop { display: flex; align-items: center; justify-content: center; margin-bottom: 18px; max-width: 520px; }
+textarea { width: 100%; min-height: 96px; resize: vertical; border-radius: 14px; border: 2px solid var(--line); background: var(--field); color: var(--text); padding: 10px 12px; font: 16px/1.45 "Space Grotesk", system-ui, sans-serif; }
+.script textarea#scripttekst { min-height: 260px; }
+.tabs { display: flex; background: var(--card); border-radius: 12px; padding: 4px; gap: 4px; }
+.tab { flex: 1; min-height: 40px; border: 0; border-radius: 9px; background: transparent; color: var(--muted); font-weight: 700; font-size: 14px; }
+.tab.actief { background: var(--bg); color: var(--text); }
+.snelknoppen { display: flex; flex-wrap: wrap; gap: 6px; }
+.snel { min-height: 36px; padding: 0 12px; border-radius: 999px; border: 2px solid var(--line); background: transparent; color: var(--text); font-size: 14px; }
+.snel.actief { border-color: var(--accent); color: var(--accent); font-weight: 700; }
+.fbform { display: flex; flex-direction: column; gap: 10px; }
+.rij { display: flex; gap: 10px; }
+.rij > * { flex: 1; }
+.knop.smal { flex: 0 0 auto; width: auto; padding: 0 16px; }
+.knop.rood { background: #B3261E; color: #fff; }
+a.knop { text-decoration: none; }
+.verborgen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.labeltekst { font-size: 14px; color: var(--muted); }
+.inlog.breed { max-width: 520px; }
+.inlog input[type="date"] { font-size: 16px; }
+.blok.fb { display: flex; flex-direction: column; gap: 6px; }
+.blok.vast { border-left: 4px solid var(--accent); }
+.tijdlink { background: none; border: 0; padding: 0; color: var(--accent); font: inherit; font-weight: 700; text-decoration: underline; }
+.antwoord { margin: 0; font-size: 13px; color: var(--muted); white-space: pre-wrap; }
+.link { color: var(--accent); text-decoration: underline; }
+.rechts .sectie { margin-top: 10px; }
