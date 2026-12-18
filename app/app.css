@@ -1,0 +1,91 @@
+@font-face { font-family: "Space Grotesk"; src: url("fonts/SpaceGrotesk-Regular.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Space Grotesk"; src: url("fonts/SpaceGrotesk-Bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+
+:root, .licht {
+  --bg: #FFFFFF; --card: #F1F4F8; --line: #D5DEE7; --text: #0E2A47; --muted: #4A6077;
+  --accent: #3F6E00; --kop: #0E2A47; --field: #FFFFFF;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not(.licht) { --bg: #0E2A47; --card: #163A5F; --line: #2D5680; --text: #FFFFFF; --muted: #C9D3DE; --accent: #C6F432; --kop: #0B2440; --field: #0B2440; color-scheme: dark; }
+}
+.donker { --bg: #0E2A47; --card: #163A5F; --line: #2D5680; --text: #FFFFFF; --muted: #C9D3DE; --accent: #C6F432; --kop: #0B2440; --field: #0B2440; color-scheme: dark; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body { background: var(--bg); color: var(--text); font: 16px/1.45 "Space Grotesk", system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid #C6F432; outline-offset: 2px; }
+[hidden] { display: none !important; }
+
+.kop { background: var(--kop); color: #fff; padding: calc(env(safe-area-inset-top) + 14px) 20px 14px; position: sticky; top: 0; z-index: 2; }
+.kop-rij { display: flex; justify-content: space-between; align-items: center; gap: 12px; max-width: 1200px; margin: 0 auto; }
+.merk { font-size: 24px; font-weight: 700; }
+.merk small { font-size: 15px; font-weight: 400; color: #C9D3DE; }
+.limoen { color: #C6F432; }
+.rond { width: 44px; height: 44px; border-radius: 22px; border: 2px solid #2D5680; background: transparent; color: #C6F432; display: flex; align-items: center; justify-content: center; }
+.laptop { display: flex; align-items: center; gap: 8px; margin: 6px auto 0; font-size: 13px; color: #C9D3DE; max-width: 1200px; }
+.stip { width: 9px; height: 9px; border-radius: 5px; background: #C6F432; }
+.laptop.uit .stip { background: #FFB547; }
+
+main:focus, main:focus-visible { outline: none; }
+main { padding: 16px 20px calc(env(safe-area-inset-bottom) + 28px); max-width: 1200px; margin: 0 auto; outline: none; }
+h1 { margin: 0; font-size: 20px; line-height: 1.25; }
+h2 { margin: 0 0 8px; font-size: 18px; }
+h2 .tel { font-weight: 400; color: var(--muted); font-size: 14px; }
+.leeg { color: var(--muted); }
+.sectie { display: flex; flex-direction: column; gap: 10px; margin-bottom: 22px; }
+
+/* Kaartjes in de wachtrij */
+.kaart { display: flex; gap: 12px; background: var(--card); border-radius: 16px; padding: 10px; align-items: center; min-height: 64px; }
+.kaart img, .kaart .geen { width: 50px; height: 89px; object-fit: cover; border-radius: 9px; flex-shrink: 0; background: var(--line); }
+.kaart .tekst { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.soort { font-size: 12px; color: var(--muted); }
+.titel { font-size: 15px; font-weight: 700; line-height: 1.25; }
+.chip { align-self: flex-start; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; color: #0E2A47; }
+.chip.wacht { background: #FFB547; }
+.chip.aangepast { background: #8FD0FF; }
+.chip.goedgekeurd { background: #C6F432; }
+.chip.online { background: #D5DEE7; }
+.kolommen { display: block; }
+.dicht summary { cursor: pointer; font-weight: 700; font-size: 18px; padding: 6px 0; list-style-position: inside; }
+.dicht .sectie { margin-top: 10px; }
+
+/* Bureaublad: bord met kolommen */
+@media (min-width: 900px) {
+  .kolommen { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; align-items: start; }
+  .dicht { display: contents; }
+  .dicht summary { display: none; }
+  .dicht .sectie { margin-top: 0; }
+}
+
+/* Videoscherm */
+.terug { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; color: var(--accent); margin-bottom: 6px; }
+.video-scherm { display: flex; flex-direction: column; gap: 14px; max-width: 520px; }
+.rechts { display: flex; flex-direction: column; gap: 10px; }
+.video-scherm video { height: min(48vh, 640px); width: auto; max-width: 100%; aspect-ratio: 9 / 16; border-radius: 14px; background: #06162A; align-self: center; }
+.blok { background: var(--card); border-radius: 14px; padding: 10px 12px; font-size: 14px; white-space: pre-wrap; }
+.blok .label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 2px; white-space: normal; }
+.knop { min-height: 52px; border-radius: 16px; font-weight: 700; font-size: 17px; border: 0; background: #C6F432; color: #0E2A47; width: 100%; }
+.knop.rand { border: 2px solid var(--line); background: transparent; color: var(--text); font-size: 15px; }
+.knop:disabled { opacity: .6; cursor: default; }
+.goed { background: #C6F432; color: #0E2A47; border-radius: 16px; padding: 14px; }
+.goed b { font-size: 18px; }
+.uitleg { font-size: 13px; color: var(--muted); margin: 0; }
+@media (min-width: 900px) {
+  .video-scherm { max-width: none; display: grid; grid-template-columns: auto 1fr; align-items: start; gap: 24px; }
+  .video-scherm video { height: min(78vh, 720px); }
+  .video-scherm .rechts { display: flex; flex-direction: column; gap: 14px; max-width: 520px; }
+}
+
+/* Inloggen */
+.inlog { max-width: 420px; display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.inlog label { font-size: 14px; color: var(--muted); }
+.inlog input { min-height: 52px; border-radius: 14px; border: 2px solid var(--line); background: var(--field); color: var(--text); font: 18px "Space Grotesk", sans-serif; padding: 0 14px; width: 100%; }
+.inlog input.code { letter-spacing: .3em; font-size: 24px; text-align: center; }
+.fout { color: #B3261E; font-size: 14px; margin: 0; }
+.donker .fout { color: #FFB4AB; }
+
+.melding { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom) + 20px); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: calc(100% - 40px); z-index: 3; }
+.uitlog { background: none; border: 0; color: var(--muted); text-decoration: underline; padding: 12px 0; font-size: 14px; }

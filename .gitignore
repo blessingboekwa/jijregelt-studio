@@ -1,0 +1,7 @@
+.env
+*.env
+!.env.voorbeeld
+node_modules/
+*.mp4
+bode/staat.json
+bode/log/
