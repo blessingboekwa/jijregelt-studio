@@ -59,9 +59,9 @@ Je logt in met je mailadres en een sterk wachtwoord. Een code per mail kan allee
 2. Deel-knop > **Zet op beginscherm**.
 3. Open de studio vanaf het beginscherm en log in met je mailadres en wachtwoord (je wachtwoordmanager vult het in). Je blijft ingelogd.
 
-## 8. De bode automatisch laten starten (Claude, met akkoord)
+## 8. De bode automatisch laten starten (Claude, gedaan)
 
-Een taak in Windows Taakplanner die `node bode.mjs --blijf` start als je inlogt op de laptop. Tot die tijd start Claude de bode met de hand na een nieuwe video.
+Taak "Jij regelt t studio - bode" in Windows Taakplanner start `bode/start-bode.vbs` (onzichtbaar) als je inlogt op de laptop. Elke 5 minuten kijkt de bode of er een nieuwe video is. Logboek: `bode/log/bode.log`.
 
 ## Beveiliging in het kort
 
