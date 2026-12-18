@@ -177,12 +177,14 @@ function lokaleVideos() {
 // ---------- bijwerken ----------
 async function ronde() {
   const staat = leesStaat();
+  // Loopt er een klus (die misschien net een mp4 schrijft)? Dan de video's overslaan.
+  const klusBezig = existsSync(join(HIER, "klus.lock"));
   const online = await rest("videos?select=nr,titel,caption,duur_s,versie,status,bestand_hash");
   const eersteKeer = online.length === 0; // eerste import: geen 17 berichten sturen
   const perNr = Object.fromEntries(online.map((v) => [v.nr, v]));
   let veranderd = 0;
 
-  for (const lv of lokaleVideos()) {
+  for (const lv of klusBezig ? [] : lokaleVideos()) {
     const oud = perNr[lv.nr];
     const h = hash(lv.pad);
     if (lv.grootte > 50 * 1024 * 1024) {

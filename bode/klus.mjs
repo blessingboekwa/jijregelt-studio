@@ -77,15 +77,21 @@ function leeft(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
 }
 let ververs = null;
-function pakSlot() {
-  if (existsSync(LOCK)) {
-    const pid = Number(readFileSync(LOCK, "utf8"));
-    const leeftijd = (Date.now() - statSync(LOCK).mtimeMs) / 60000;
+function pakSlot(tweede = false) {
+  // Atomair: "wx" faalt als het bestand al bestaat, ook als twee klussen in dezelfde seconde starten.
+  try {
+    writeFileSync(LOCK, String(process.pid), { flag: "wx" });
+  } catch (e) {
+    if (e.code !== "EEXIST" || tweede) return false;
+    let pid = 0;
+    let leeftijd = 0;
+    try { pid = Number(readFileSync(LOCK, "utf8")); leeftijd = (Date.now() - statSync(LOCK).mtimeMs) / 60000; } catch { return false; }
     // Het slot wordt elke minuut ververst zolang de klus loopt.
     if (pid && leeft(pid) && leeftijd < 10) return false;
     log("Oud slot gevonden (vastgelopen klus?), opgeruimd.");
+    rmSync(LOCK, { force: true });
+    return pakSlot(true);
   }
-  writeFileSync(LOCK, String(process.pid));
   ververs = setInterval(() => { try { writeFileSync(LOCK, String(process.pid)); } catch { /* niets */ } }, 60000);
   return true;
 }
@@ -96,10 +102,10 @@ const geefSlot = () => { clearInterval(ververs); rmSync(LOCK, { force: true }); 
 // Met `schrijven` (fase B): lezen plus schrijven in één map, geen web, nooit Bash.
 function claude(prompt, { schrijven = null, minuten = MAX_MINUTEN } = {}) {
   const tools = schrijven
-    ? ["Read", "Glob", "Grep", "Skill", ...schrijven]
+    ? ["Read", "Glob", "Grep", "Skill", ...schrijven.mag]
     : ["Read", "Glob", "Grep", "Skill", "WebSearch", ...BRONNEN.map((d) => `WebFetch(domain:${d})`), ...BRONNEN.map((d) => `WebFetch(domain:www.${d})`)];
   const verboden = schrijven
-    ? ["Bash", "NotebookEdit", "WebFetch", "WebSearch", "Read(./.env)", "Read(./.env.*)"]
+    ? ["Bash", "NotebookEdit", "WebFetch", "WebSearch", "Read(./.env)", "Read(./.env.*)", ...schrijven.magNiet]
     : ["Bash", "Write", "Edit", "NotebookEdit", "Read(./.env)", "Read(./.env.*)"];
   const args = ["-p", "--output-format", "json", "--strict-mcp-config", "--permission-mode", "default", "--allowedTools", ...tools, "--disallowedTools", ...verboden];
   return new Promise((ok, fout) => {
@@ -339,15 +345,17 @@ async function volgendeKlus() {
     if (!a || !["script_klaar", "goedgekeurd"].includes(a.status)) continue;
     const sleutel = `video-${s.id}`;
     if ((leesStaat().mislukt[sleutel] || 0) >= MAX_POGINGEN) continue;
-    return { sleutel, doe: () => videoKlus(s, a) };
+    return { sleutel, script: s, doe: () => videoKlus(s, a) };
   }
   // 3. Feedback op een video die nog niet online staat: alles van één video in één keer.
   const fb = await rest("feedback?status=eq.ontvangen&select=*&order=id");
+  const STILTE = 5 * 60000; // feedback bundelen: pas beginnen als de nieuwste minstens 5 minuten oud is
   if (fb.length) {
     const videos = await rest("videos?select=nr,titel,caption,status,versie");
     for (const nr of [...new Set(fb.map((f) => f.video_nr))]) {
       const video = videos.find((v) => v.nr === nr);
       const lijst = fb.filter((f) => f.video_nr === nr);
+      if (video && video.status !== "online" && Date.now() - Math.max(...lijst.map((f) => Date.parse(f.gemaakt))) < STILTE) continue;
       if (!video || video.status === "online") {
         for (const f of lijst) await PATCH(`feedback?id=eq.${f.id}`, { status: "niet_gedaan", antwoord: "Deze video staat al online en wordt niet meer aangepast. Ik neem het mee voor volgende video's.", bijgewerkt: new Date().toISOString() });
         continue;
@@ -383,6 +391,8 @@ try {
     staat.mislukt[klus.sleutel] = (staat.mislukt[klus.sleutel] || 0) + 1;
     bewaarStaat(staat);
     const opnieuw = staat.mislukt[klus.sleutel] < MAX_POGINGEN;
+    // Video die twee keer mislukt: wat er al is (betaalde audio) als wip opslaan, zodat de werkmap schoon is.
+    if (!opnieuw && klus.sleutel.startsWith("video-")) await maker.bewaarHalf(klus.script).catch((e) => log(`Halve video bewaren lukte niet: ${e.message}`));
     // Feedback die twee keer mislukt: niet laten hangen, maar uitleggen in de studio.
     if (!opnieuw && klus.sleutel.startsWith("feedback-")) {
       const ids = klus.sleutel.slice(9).split("-").join(",");

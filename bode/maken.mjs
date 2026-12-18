@@ -11,7 +11,7 @@
 // Credits: alleen na goedkeuring van het script in de studio, nooit meer tekens
 // dan goedgekeurd (+10%), nooit --force. Feedback maakt nooit nieuwe audio.
 import { execFile } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const VAST_SLOT_BRON = "02"; // oproep en volg worden hieruit gekopieerd, nooit opnieuw gemaakt
@@ -146,7 +146,8 @@ export const Video${nr} = (props: VideoProps) => <Sjabloon {...props} spec={spec
   }
 
   // Claude mag alleen in deze ene map schrijven, en niets uitvoeren.
-  const schrijfRechten = (map) => [`Edit(./src/videos/${map}/**)`]; // Edit-regels gelden voor alle schrijftools
+  // Edit-regels gelden voor alle schrijftools. voice.json is altijd verboden: andere tekst kost credits.
+  const schrijfRechten = (map) => ({ mag: [`Edit(./src/videos/${map}/**)`], magNiet: [`Edit(./src/videos/${map}/voice.json)`] });
 
   // ---------- B1: script -> video ----------
   async function maakVideo(s, aanvraag) {
@@ -253,7 +254,7 @@ Antwoord aan het eind met één korte zin over wat je gebouwd hebt.`;
   // ---------- B2: feedback -> nieuwe versie ----------
   async function verwerkFeedback(video, lijst) {
     const nr = video.nr;
-    const map = (await draai(GIT, ["ls-files", "src/videos"])).split(/\r?\n/).map((p) => p.split("/")[2]).find((d) => d && d.startsWith(`${nr}-`));
+    const map = readdirSync(join(VIDEOS, "src", "videos")).find((d) => d.startsWith(`${nr}-`));
     if (!map) throw new Error(`Map van video ${nr} niet gevonden.`);
     const eigen = [`src/videos/${map}/`];
     const anders = await vrijeWerkmap(eigen);
@@ -305,13 +306,39 @@ Antwoord met ALLEEN dit JSON-object:
     if (uitkomst.caption && uitkomst.caption.trim()) zetCaption(nr, uitkomst.caption);
     if (gedaan.length) {
       await lint(map, 1, (fout) => claude(`De code in src/videos/${map}/ geeft deze fouten bij npm run lint. Herstel ze, alleen in die map. Antwoord daarna met "klaar".\n\n${fout}`, { schrijven: schrijfRechten(map), minuten: 15 }));
+      // Controleronde: nieuwe stills op dezelfde momenten (plus frame 0), Claude kijkt één keer.
+      const na = [];
+      const frames = [0, ...lijst.filter((x) => x.over === "video" && x.tijdstip_s != null).map((x) => Math.max(0, Math.round(Number(x.tijdstip_s) * 30)))];
+      for (const frame of [...new Set(frames)]) {
+        const uit = `out/werkbestanden/${map}/feedback/na-frame-${frame}.png`;
+        try { await npx(`remotion still ${map} "${uit}" --frame=${frame} --log=error`, { minuten: 5 }); na.push(uit); } catch { /* lint is al goed; zonder still geen controle */ }
+      }
+      if (na.length) {
+        const controle = await claude(`Je hebt video ${nr} net aangepast op feedback. Bekijk deze stills van het resultaat (Read):
+${na.map((x) => `- ${x}`).join("\n")}
+
+De feedback van Blessing was:
+${lijst.map((f) => `- ${f.tekst}`).join("\n")}
+
+Controleer alleen: tekst die over tekst, Briefje of een afbeelding valt (of er te dicht tegenaan staat), tekst die buiten beeld of in de onderste 20% / rechterrand valt, de hook die op frame 0 niet volledig in beeld staat. Zie je zo'n probleem, herstel het dan in src/videos/${map}/ (niet voice.json).
+Maak haar feedback daarbij NIET ongedaan: wat zij vroeg (groter, lager, andere stand, enzovoort) blijft staan. Maak ruimte door iets anders te verplaatsen of te verkleinen, bijvoorbeeld de afbeelding. Antwoord met één zin: wat je hersteld hebt, of "in orde".`, { schrijven: schrijfRechten(map), minuten: 15 });
+        log(`Controle: ${String(controle).slice(0, 160)}`);
+        await lint(map, 1, (fout) => claude(`De code in src/videos/${map}/ geeft deze fouten bij npm run lint. Herstel ze, alleen in die map. Antwoord daarna met "klaar".\n\n${fout}`, { schrijven: schrijfRechten(map), minuten: 15 }));
+      }
       const titel = veiligeTitel(video.titel);
       await draai(BASH, ["scripts/finish-video.sh", map, titel], { minuten: 20 });
     }
     await draai(PYTHON, ["scripts/overzicht.py"]);
-    if (gedaan.length) await commit(`fix: video ${nr} aangepast op feedback\n\nFeedback ${gedaan.map((f) => f.id).join(", ")} uit de studio.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, eigen);
+    if (process.env.KLUS_TEST) log("(test) geen commit");
+    else if (gedaan.length) await commit(`fix: video ${nr} aangepast op feedback\n\nFeedback ${gedaan.map((f) => f.id).join(", ")} uit de studio.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, eigen);
     return { klaar: true, uitkomst };
   }
 
-  return { maakVideo, verwerkFeedback, vrijeWerkmap };
+  async function bewaarHalf(s) {
+    const script = leesWerkbestand(s);
+    if (!MAP_PATROON.test(script.map || "")) return;
+    await commit(`wip: video ${s.nr} half af (mislukt in de studio)\n\nBewaard zodat de gemaakte stem niet verloren gaat.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, [`src/videos/${script.map}/`, `public/audio/${s.nr}/`, "src/Root.tsx"]);
+  }
+
+  return { maakVideo, verwerkFeedback, vrijeWerkmap, bewaarHalf };
 }
