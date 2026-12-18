@@ -13,7 +13,7 @@
 // Instellingen in bode/.env (zie .env.voorbeeld). De geheime sleutel komt
 // nooit in de app, in git of in het logboek.
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -269,13 +269,25 @@ async function fase2(staat) {
     await telegram(`Ontvangen op je laptop: ${delen.join(" en ")}. Claude pakt het op.`);
   }
   // Wat Claude klaarzet, één keer melden.
-  for (const s of (await restOfLeeg("scripts?status=eq.wacht&select=id,titel")) || []) {
-    await meldEenKeer(staat, `script-${s.id}`, `Script klaar: ${s.titel}\nLees en keur goed: ${STUDIO}/#/script/${s.id}`);
+  for (const s of (await restOfLeeg("scripts?status=eq.wacht&select=id,titel,versie,tekens,duur_s")) || []) {
+    const extra = s.tekens ? `\n${s.tekens} tekens stem${s.duur_s ? `, ongeveer ${String(s.duur_s).replace(".", ",")} s` : ""}.` : "";
+    await meldEenKeer(staat, `script-${s.id}`, `Script klaar${s.versie > 1 ? ` (versie ${s.versie})` : ""}: ${s.titel}${extra}\nLees en keur goed: ${STUDIO}/#/script/${s.id}`);
   }
   for (const f of (await restOfLeeg("feedback?status=in.(klaar,niet_gedaan)&select=id,video_nr,status")) || []) {
     await meldEenKeer(staat, `feedback-${f.id}-${f.status}`,
       `${f.status === "klaar" ? "Aanpassing klaar" : "Feedback bekeken (niet aangepast)"} bij video ${f.video_nr}\n${STUDIO}/#/video/${f.video_nr}`);
   }
+}
+
+// De klusjesman (klus.mjs) los starten, zonder erop te wachten: een klus
+// kan twintig minuten duren en de bode moet intussen gewoon doordraaien.
+// klus.mjs zorgt zelf dat er nooit twee tegelijk draaien.
+function startKlus() {
+  if (droog) return;
+  try {
+    const p = spawn(process.execPath, [join(HIER, "klus.mjs")], { cwd: HIER, detached: true, stdio: "ignore", windowsHide: true });
+    p.unref();
+  } catch (err) { log(`Klus niet gestart: ${err.message}`); }
 }
 
 // Overzicht voor Claude: wat ligt er klaar om te doen?
@@ -326,5 +338,7 @@ try {
 }
 if (blijf && onlineArg === null && !werk && !telegramKoppel && !telegramTest) {
   log("De bode draait. Elke 5 minuten kijkt hij of er iets nieuws is.");
-  setInterval(() => ronde().catch((err) => log(`Fout: ${err.message}`)), ELKE);
+  const elkeKeer = () => ronde().catch((err) => log(`Fout: ${err.message}`)).finally(startKlus);
+  startKlus();
+  setInterval(elkeKeer, ELKE);
 }
