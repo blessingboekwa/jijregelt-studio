@@ -80,6 +80,9 @@ drop policy if exists "studio leest" on public.bode_status;
 create policy "studio leest" on public.bode_status
   for select to authenticated using ((select public.is_studio_gebruiker()));
 
+-- De bode (geheime sleutel, rol service_role) mag alles in deze tabellen.
+grant select, insert, update, delete on public.videos, public.bode_status, public.studio_gebruikers to service_role;
+
 -- Live bijwerken in de app --------------------------------------------------
 do $$
 begin
