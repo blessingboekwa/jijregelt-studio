@@ -888,7 +888,9 @@ function statLijn(st, { van, tot }) {
   const max = Math.max(10, ...Object.values(reeks).flat().filter((v) => v != null));
   const stap = 10 ** Math.floor(Math.log10(max / 4));
   const top = Math.ceil(max / 4 / stap) * stap * 4;
-  const B = 640, H = 220, L = 44, R = 70, T = 12, O = 26;
+  // Op de telefoon een smallere tekening, zodat de letters niet mee verkleinen.
+  const smal = scherm.clientWidth < 600;
+  const B = smal ? 360 : 640, H = smal ? 200 : 220, L = 38, R = 76, T = 12, O = 26;
   const x = (i) => L + (dagen.length === 1 ? (B - L - R) / 2 : (i / (dagen.length - 1)) * (B - L - R));
   const y = (v) => T + (1 - v / top) * (H - T - O);
   const kids = [];
@@ -897,7 +899,7 @@ function statLijn(st, { van, tot }) {
     kids.push(svgEl("line", { x1: L, x2: B - R, y1: y(v), y2: y(v), class: "raster" }),
       svgEl("text", { x: L - 6, y: y(v) + 4, class: "as", "text-anchor": "end" }, getal(v)));
   }
-  const labels = dagen.length <= 8 ? dagen.map((_, i) => i) : [0, Math.round((dagen.length - 1) / 2), dagen.length - 1];
+  const labels = dagen.length <= (smal ? 4 : 8) ? dagen.map((_, i) => i) : [0, Math.round((dagen.length - 1) / 2), dagen.length - 1];
   for (const i of labels) kids.push(svgEl("text", { x: x(i), y: H - 6, class: "as", "text-anchor": "middle" }, korteDag(dagen[i])));
   const eindes = [];
   for (const pf of pfs) {
