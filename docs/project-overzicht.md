@@ -35,7 +35,7 @@ Kleuren van labels: oranje = wacht op Blessing, roze = feedback gegeven, blauw =
 
 1. Blessing stuurt feedback. De klusjesman begint meteen (geen wachttijd meer).
 2. Claude Code krijgt de video, de stills op de momenten van de feedback, de caption en de eerdere feedback op die video met zijn antwoorden. Een los "akkoord" hoort dus ergens bij.
-3. **Haar feedback is het akkoord, ook voor ElevenLabs-credits.** Claude mag `voice.json` aanpassen; de code maakt daarna alleen de stukjes stem die veranderd zijn en meldt het aantal tekens.
+3. **Haar feedback is het akkoord, ook voor ElevenLabs-credits.** Claude mag `voice.json` en `uitspraak.json` aanpassen; de code spreekt daarna de hele video opnieuw in als één doorlopende opname en meldt het aantal tekens.
 4. Is de feedback onduidelijk, dan kiest Claude de meest logische uitleg en voert die uit. Blessings wens gaat voor op de huisregels (bijv. bron in beeld).
 5. Daarna: lint, controle-stills, renderen, commit. Het antwoord aan Blessing is hooguit twee korte zinnen.
 6. **Voorrang:** de knop "Voorrang geven" laat de klusjesman die video als eerste oppakken. Na verwerking verdwijnt de voorrang.

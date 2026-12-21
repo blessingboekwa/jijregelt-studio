@@ -2,6 +2,7 @@
 # Haalt eerst de nieuwste cijfers op bij WoopSocial (alleen lezen) en drukt het rapport af;
 # Hermes stuurt die uitvoer naar Telegram. Er wordt nooit iets gepost of gewijzigd.
 import subprocess, sys
+sys.stdout.reconfigure(encoding="utf-8")  # Nederlandse tekens goed naar Telegram
 NODE = r"C:\Program Files\nodejs\node.exe"
 MAP = r"C:\Users\b.boekwa\Apps\jijregelt-studio\bode"
 try:

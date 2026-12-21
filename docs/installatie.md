@@ -120,8 +120,9 @@ De bode haalt elk uur de cijfers op bij WoopSocial (alleen lezen) en zet ze in S
 3. **Test:** `node bode/bode.mjs --statistieken --vernieuw` en `--rapport dag` / `--rapport week`.
 4. **Rapporten via Telegram (Hermes, zonder AI):**
    - Kopieer `hermes/jrt-rapport-dag.py` en `hermes/jrt-rapport-week.py` naar `%LOCALAPPDATA%\hermes\scripts\`.
-   - `hermes cron create "0 9 * * *" --no-agent --script jrt-rapport-dag.py --deliver telegram --no-wrap-response --name jrt-dagrapport`
-   - `hermes cron create "0 9 * * 1" --no-agent --script jrt-rapport-week.py --deliver telegram --no-wrap-response --name jrt-weekrapport`
+   - `hermes cron create "0 11 * * *" --no-agent --script jrt-rapport-dag.py --deliver telegram --no-wrap-response --timezone Europe/Amsterdam --catch-up on --name jrt-dagrapport`
+   - `hermes cron create "0 11 * * 1" --no-agent --script jrt-rapport-week.py --deliver telegram --no-wrap-response --timezone Europe/Amsterdam --catch-up on --name jrt-weekrapport`
+   - Waarom 11:00: WoopSocial meet TikTok rond 01:00 en Instagram rond 10:30. Eerder sturen geeft bij Instagram vaak nog "nog geen cijfers".
 5. **Op verzoek:** vraag Hermes in Telegram bijvoorbeeld "hoe doen de video's het deze week?". Hij draait `--statistieken --vernieuw` (zie `hermes/SOUL-project.md`).
 
 De soort van een video komt uit het script in de studio of, voor oudere video's, uit de mapnaam in het videoproject (`12-wist-je-dat-…` = weetje, `vraag-…` = peiling).
