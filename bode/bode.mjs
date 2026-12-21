@@ -28,12 +28,14 @@ import { fileURLToPath } from "node:url";
 import { maakMelder, maakVapidSleutels } from "./melden.mjs";
 import { maakPoster } from "./posten.mjs";
 import { maakStatistieken } from "./statistieken.mjs";
+import { maakLive } from "./live.mjs";
 
 const HIER = dirname(fileURLToPath(import.meta.url));
 const VERSIE = "2";
 const STUDIO = "https://studio.jijregelthet.nl";
 const ELKE = 60 * 1000; // elke minuut: snel reageren, kost bijna niets
 const STAT_ELKE = 60 * 60 * 1000; // statistieken elk uur (WoopSocial ververst ongeveer één keer per dag)
+const LIVE_ELKE = 15 * 60 * 1000; // live cijfers via Composio elk kwartier
 
 // ---------- instellingen ----------
 function leesEnv() {
@@ -56,6 +58,7 @@ function leesEnv() {
     vapidPubliek: env.VAPID_PUBLIEK || null,
     vapidPrive: env.VAPID_PRIVE || null,
     woopSleutel: env.WOOPSOCIAL_API_KEY || null,
+    composioSleutel: env.COMPOSIO_API_KEY || null,
   };
 }
 
@@ -139,6 +142,12 @@ const meld = maakMelder({ ...cfg, studio: STUDIO }, log, droog);
 
 const planRonde = maakPoster({ cfg, rest, api, log, meld, droog });
 const stats = maakStatistieken({ cfg, rest, log, droog });
+let soorten = {};
+const live = maakLive({ cfg, rest, log, droog, soortVan: (nr) => (nr && soorten[nr]) || null });
+async function haalLive() {
+  soorten = await stats.soortKaart();
+  return live.haalLive();
+}
 
 // Elk uur de statistieken ophalen. Mislukt het, dan over een kwartier opnieuw.
 async function statRonde(staat) {
@@ -154,6 +163,20 @@ async function statRonde(staat) {
     }
     staat.statFout = true;
     log(`Statistieken: ${err.message}`);
+    await stats.bewaarFout(err);
+  }
+}
+
+// Elk kwartier de live cijfers (Composio). Mislukt het, dan over een uur opnieuw (geen logboek vol fouten).
+async function liveRonde(staat) {
+  if (!cfg.composioSleutel || Date.now() - (staat.livePoging || 0) < (staat.liveFout ? 60 * 60 * 1000 : LIVE_ELKE)) return;
+  staat.livePoging = Date.now();
+  try {
+    await haalLive();
+    staat.liveFout = false;
+  } catch (err) {
+    staat.liveFout = true;
+    log(`Live cijfers: ${err.message}`);
     await stats.bewaarFout(err);
   }
 }
@@ -266,6 +289,7 @@ async function ronde() {
 
   await fase2(staat);
   await statRonde(staat);
+  await liveRonde(staat);
   bewaarStaat(staat);
   await planRonde().catch((err) => log(`Posten: ${err.message}`));
 
@@ -407,7 +431,15 @@ async function toonStatistieken() {
       await stats.haalOp();
     } catch (err) {
       log(`Statistieken: ${err.message}`);
-      console.log("Nieuwe cijfers ophalen lukte niet; dit zijn de laatst bewaarde.\n");
+      console.log("Nieuwe cijfers van WoopSocial ophalen lukte niet; dit zijn de laatst bewaarde.\n");
+    }
+    if (cfg.composioSleutel) {
+      try {
+        await haalLive();
+      } catch (err) {
+        log(`Live cijfers: ${err.message}`);
+        console.log("Live cijfers ophalen lukte niet; de cijfers per video kunnen tot een dag oud zijn.\n");
+      }
     }
   }
   const periode = Math.min(366, Math.max(1, parseInt(waarde("--periode"), 10) || 7));

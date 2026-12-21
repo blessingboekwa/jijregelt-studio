@@ -126,3 +126,11 @@ De bode haalt elk uur de cijfers op bij WoopSocial (alleen lezen) en zet ze in S
 5. **Op verzoek:** vraag Hermes in Telegram bijvoorbeeld "hoe doen de video's het deze week?". Hij draait `--statistieken --vernieuw` (zie `hermes/SOUL-project.md`).
 
 De soort van een video komt uit het script in de studio of, voor oudere video's, uit de mapnaam in het videoproject (`12-wist-je-dat-…` = weetje, `vraag-…` = peiling).
+
+### Live cijfers (Composio)
+
+Met een Composio-sleutel haalt de bode elk kwartier de cijfers per video en het aantal volgers rechtstreeks bij TikTok en Instagram op (`bode/live.mjs`, alleen lezen). WoopSocial blijft de bron voor weergaven per dag; de dagelijkse WoopSocial-ronde overschrijft nooit een verser live cijfer.
+
+1. TikTok en Instagram zijn gekoppeld in Composio (gedaan op 21-12-2026).
+2. **Sleutel (jij):** Composio-dashboard > Settings > API Keys > maak een sleutel. Zet hem met de skill "sleutel-veilig-invoeren" als `COMPOSIO_API_KEY` in `bode/.env`. Nooit in de chat.
+3. **Bode herstarten (Claude).** In het logboek verschijnt elk kwartier "Live opgehaald: ...".

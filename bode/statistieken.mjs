@@ -112,7 +112,23 @@ export function maakStatistieken({ cfg, rest, log, droog }) {
         gemeten: p.metricsCollectedAt || null, opgehaald: nu,
       };
     }).filter((r) => r.geplaatst);
-    const dagRijen = postRijen.filter((r) => r.gemeten).map((r) => ({ id: r.id, dag: dagNL(r.gemeten), ...Object.fromEntries(TELLERS.map((k) => [k, r[k]])) }));
+    // Live cijfers (Composio, live.mjs) zijn vaak verser dan die van WoopSocial: niet overschrijven.
+    const nuInDb = Object.fromEntries(((await rest("stat_posts?select=id,gemeten,weergaven,likes,reacties,shares,saves").catch(() => [])) || []).map((r) => [r.id, r]));
+    const live = new Set();
+    for (const r of postRijen) {
+      const db = nuInDb[r.id];
+      if (db?.gemeten && (!r.gemeten || db.gemeten > r.gemeten)) {
+        for (const k of [...TELLERS, "gemeten"]) r[k] = db[k];
+        live.add(r.id);
+      }
+    }
+    const dagRijen = postRijen.filter((r) => r.gemeten && !live.has(r.id)).map((r) => ({ id: r.id, dag: dagNL(r.gemeten), ...Object.fromEntries(TELLERS.map((k) => [k, r[k]])) }));
+    // Volgers: een live meting van vandaag of een bekende waarde niet vervangen door "onbekend".
+    const volgersInDb = Object.fromEntries(((await rest(`stat_accounts?select=platform,dag,volgers&dag=gte.${plusDagen(vandaag, -34)}&volgers=not.is.null`).catch(() => [])) || []).map((r) => [`${r.platform}|${r.dag}`, r.volgers]));
+    for (const r of accountRijen) {
+      const db = volgersInDb[`${r.platform}|${r.dag}`];
+      if (db != null && (r.volgers == null || r.dag === vandaag)) r.volgers = db;
+    }
 
     await upsert("stat_accounts", accountRijen);
     await upsert("stat_posts", postRijen);
@@ -166,7 +182,9 @@ export function maakStatistieken({ cfg, rest, log, droog }) {
     }
     return Object.entries(s).map(([soort, x]) => ({ soort, aantal: x.aantal, gem: Math.round(x.weergaven / x.aantal) })).sort((a, b) => b.gem - a.gem);
   }
-  const voet = (status) => (status ? `Cijfers opgehaald ${tijdNL(status.opgehaald)}. WoopSocial ververst ongeveer één keer per dag.` : "Nog geen cijfers opgehaald.");
+  const voet = (status) => (status
+    ? `Cijfers opgehaald ${tijdNL(status.opgehaald)}. ${cfg.composioSleutel ? "Cijfers per video en volgers zijn live (elke 15 minuten); weergaven per dag komen van WoopSocial (één keer per dag)." : "WoopSocial ververst ongeveer één keer per dag."}`
+    : "Nog geen cijfers opgehaald.");
 
   function blokPeriode({ acc, posts, titel }, van, tot, dagen) {
     const regels = [];
@@ -228,5 +246,11 @@ export function maakStatistieken({ cfg, rest, log, droog }) {
     return [`Weekrapport ${korteDag(van)} t/m ${korteDag(tot)}`, "", ...blokPeriode(d, van, tot, 7), "", voet(d.status)].join("\n");
   }
 
-  return { haalOp, bewaarFout, overzicht, dagrapport, weekrapport };
+  // Soort per videonummer (script in de studio, anders de mapnaam), voor live.mjs.
+  async function soortKaart() {
+    const scr = (await rest("scripts?select=nr,soort&nr=not.is.null&soort=not.is.null&order=id").catch(() => [])) || [];
+    return { ...(cfg.out ? soortenUitMappen(cfg.out) : {}), ...Object.fromEntries(scr.map((s) => [s.nr, s.soort])) };
+  }
+
+  return { haalOp, bewaarFout, overzicht, dagrapport, weekrapport, soortKaart };
 }

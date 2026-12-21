@@ -1032,7 +1032,10 @@ async function statistiekScherm(actueel) {
       statTop(st, bereik),
       statSoort(st, bereik),
       statVergelijk(st, bereik)),
-    el("p", { class: "uitleg" }, s ? `Opgehaald ${datum(s.opgehaald)}. WoopSocial ververst de cijfers ongeveer één keer per dag.` : "Nog niet opgehaald."),
+    el("p", { class: "uitleg" }, !s ? "Nog niet opgehaald."
+      : st.posts.some((p) => p.gemeten && Date.now() - Date.parse(p.gemeten) < 36e5)
+        ? `Live: cijfers per video en volgers bijgewerkt ${datum(s.opgehaald)} (elk kwartier). Weergaven per dag komen van WoopSocial, één keer per dag.`
+        : `Opgehaald ${datum(s.opgehaald)}. WoopSocial ververst de cijfers ongeveer één keer per dag.`),
     s?.fout ? el("p", { class: "fout" }, `Laatste keer ophalen lukte niet: ${s.fout}`) : null,
     demo ? el("p", { class: "uitleg" }, "Voorbeeldweergave met verzonnen cijfers.") : null);
 }
