@@ -109,6 +109,7 @@ textarea { width: 100%; min-height: 96px; resize: vertical; border-radius: 14px;
 .rij { display: flex; gap: 10px; }
 .rij > * { flex: 1; }
 .knop.smal { flex: 0 0 auto; width: auto; padding: 0 16px; }
+.knop.voorrang { border-color: #FFB547; }
 .knop.rood { background: #B3261E; color: #fff; }
 a.knop { text-decoration: none; }
 .verborgen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }

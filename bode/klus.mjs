@@ -318,6 +318,7 @@ async function feedbackKlus(video, lijst) {
       return meldWachten(`feedback-${ids}`, r.wacht);
     }
     if (!r.klaar) return;
+    if (video.voorrang) await PATCH(`videos?nr=eq.${video.nr}`, { voorrang: null }).catch(() => {});
     for (const f of lijst) {
       const u = (r.uitkomst.feedback || []).find((x) => Number(x.id) === f.id);
       await PATCH(`feedback?id=eq.${f.id}`, { status: u?.gedaan ? "klaar" : "niet_gedaan", antwoord: (u?.antwoord || "Claude gaf hier geen antwoord op.").slice(0, 1000), bijgewerkt: new Date().toISOString() });
@@ -329,7 +330,35 @@ async function feedbackKlus(video, lijst) {
 }
 
 // ---------- welke klus? ----------
+// Feedback: per video alles in één keer. Video's met voorrang eerst.
+async function feedbackKlusZoeken(alleenVoorrang) {
+  const fb = await rest("feedback?status=eq.ontvangen&select=*&order=id");
+  if (!fb.length) return null;
+  const videos = await rest("videos?select=*"); // * : werkt ook zonder voorrang-kolom
+  const nrs = [...new Set(fb.map((f) => f.video_nr))].sort((a, b) => {
+    const va = videos.find((v) => v.nr === a)?.voorrang;
+    const vb = videos.find((v) => v.nr === b)?.voorrang;
+    return (vb ? Date.parse(vb) : 0) - (va ? Date.parse(va) : 0);
+  });
+  for (const nr of nrs) {
+    const video = videos.find((v) => v.nr === nr);
+    const lijst = fb.filter((f) => f.video_nr === nr);
+    if (!video || video.status === "online") {
+      for (const f of lijst) await PATCH(`feedback?id=eq.${f.id}`, { status: "niet_gedaan", antwoord: "Deze video staat al online en wordt niet meer aangepast. Ik neem het mee voor volgende video's.", bijgewerkt: new Date().toISOString() });
+      continue;
+    }
+    if (alleenVoorrang && !video.voorrang) continue;
+    const sleutel = `feedback-${lijst.map((f) => f.id).join("-")}`;
+    if ((leesStaat().mislukt[sleutel] || 0) >= MAX_POGINGEN) continue;
+    return { sleutel, doe: () => feedbackKlus(video, lijst) };
+  }
+  return null;
+}
+
 async function volgendeKlus() {
+  // 0. Feedback op een video met voorrang gaat voor alles.
+  const snel = await feedbackKlusZoeken(true);
+  if (snel) return snel;
   // 1. Afgewezen script waarvan de aanvraag nog openstaat: nieuwe versie.
   const afgewezen = await rest("scripts?status=eq.afgewezen&aanvraag_id=not.is.null&select=*&order=id");
   for (const s of afgewezen) {
@@ -350,23 +379,8 @@ async function volgendeKlus() {
     return { sleutel, script: s, doe: () => videoKlus(s, a) };
   }
   // 3. Feedback op een video die nog niet online staat: alles van één video in één keer.
-  const fb = await rest("feedback?status=eq.ontvangen&select=*&order=id");
-  const STILTE = 0; // meteen beginnen (de bode start de klusjesman elke minuut)
-  if (fb.length) {
-    const videos = await rest("videos?select=nr,titel,caption,status,versie");
-    for (const nr of [...new Set(fb.map((f) => f.video_nr))]) {
-      const video = videos.find((v) => v.nr === nr);
-      const lijst = fb.filter((f) => f.video_nr === nr);
-      if (video && video.status !== "online" && Date.now() - Math.max(...lijst.map((f) => Date.parse(f.gemaakt))) < STILTE) continue;
-      if (!video || video.status === "online") {
-        for (const f of lijst) await PATCH(`feedback?id=eq.${f.id}`, { status: "niet_gedaan", antwoord: "Deze video staat al online en wordt niet meer aangepast. Ik neem het mee voor volgende video's.", bijgewerkt: new Date().toISOString() });
-        continue;
-      }
-      const sleutel = `feedback-${lijst.map((f) => f.id).join("-")}`;
-      if ((leesStaat().mislukt[sleutel] || 0) >= MAX_POGINGEN) continue;
-      return { sleutel, doe: () => feedbackKlus(video, lijst) };
-    }
-  }
+  const fbKlus = await feedbackKlusZoeken(false);
+  if (fbKlus) return fbKlus;
   // 4. Nieuwe aanvraag.
   const open = await rest("aanvragen?status=eq.ontvangen&select=*&order=id");
   const a = open.find((x) => (leesStaat().mislukt[`aanvraag-${x.id}`] || 0) < MAX_POGINGEN);

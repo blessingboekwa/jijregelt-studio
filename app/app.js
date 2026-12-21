@@ -208,6 +208,16 @@ async function zetStatus(v, status) {
   Object.assign(v, { status, goedgekeurd_op });
 }
 
+// Voorrang: de klusjesman pakt de feedback van deze video als eerste op.
+async function zetVoorrang(v, aan) {
+  const voorrang = aan ? new Date().toISOString() : null;
+  if (!demo) {
+    const { error } = await sb.rpc("zet_voorrang", { p_nr: v.nr, p_aan: aan });
+    if (error) throw error;
+  }
+  v.voorrang = voorrang;
+}
+
 // ---------- schermen ----------
 // ---------- inplannen (fase 3) ----------
 const PLATFORMS = [["tiktok", "TikTok"], ["instagram", "Instagram"]];
@@ -328,7 +338,8 @@ function kaartVideo(v) {
       el("span", { class: "titel" }, v.titel),
       el("div", { class: "chips" },
         open ? null : lopend(v.nr) ? chip(`Ingepland · ${kort(lopend(v.nr).tijd)}`, "script") : chip(STATUS[v.status] || v.status, v.status),
-        open ? chip(openFeedback(v.nr).some((f) => f.status === "bezig") ? "Claude past aan" : `Feedback gegeven: ${open}`, "feedback") : null)));
+        open ? chip(openFeedback(v.nr).some((f) => f.status === "bezig") ? "Claude past aan" : `Feedback gegeven: ${open}`, "feedback") : null,
+        open && v.voorrang ? chip("Voorrang", "wacht") : null)));
 }
 
 function kaartScript(s) {
@@ -426,7 +437,8 @@ function meldingenBlok() {
 function startScherm() {
   const wachtScripts = scripts.filter((s) => s.status === "wacht");
   // Video's met open feedback staan apart: daar is Claude mee bezig, niet jij.
-  const metFeedback = videos.filter((v) => v.status !== "online" && openFeedback(v.nr).length);
+  const metFeedback = videos.filter((v) => v.status !== "online" && openFeedback(v.nr).length)
+    .sort((a, b) => (b.voorrang ? Date.parse(b.voorrang) : 0) - (a.voorrang ? Date.parse(a.voorrang) : 0));
   const zonderFb = videos.filter((v) => !metFeedback.includes(v));
   const wachtVideos = zonderFb.filter((v) => v.status === "wacht" || v.status === "aangepast");
   const aangevraagd = aanvragen.filter((a) => ["nieuw", "ontvangen", "goedgekeurd"].includes(a.status));
@@ -572,6 +584,19 @@ async function videoScherm(nr, actueel = () => true) {
         }
       }
       knoppen.push(fbKnop);
+      if (openFeedback(v.nr).some((f) => f.status !== "bezig")) {
+        knoppen.push(el("button", { class: `knop rand${v.voorrang ? "" : " voorrang"}`, type: "button", onclick: async (e) => {
+          e.currentTarget.disabled = true;
+          try {
+            await zetVoorrang(v, !v.voorrang);
+            melding(v.voorrang ? "Voorrang: deze feedback is als eerste aan de beurt." : "Voorrang weggehaald.");
+          } catch (err) {
+            melding("Dat lukte niet. Probeer het opnieuw.");
+            console.error(err);
+          }
+          teken();
+        } }, v.voorrang ? "Voorrang weghalen" : "⚡ Voorrang geven"));
+      }
       if (v.status === "goedgekeurd" && !plan) {
         knoppen.push(el("button", { class: "knop rand", type: "button", onclick: (e) => wijzig(e, "wacht", "Terug naar wachten") }, "Toch niet, terug naar wachten"));
       }
@@ -840,6 +865,7 @@ function demoGegevens() {
       r("17", "Volwassen worden is vier tabbladen open.", "wacht", 21.4, "Volwassen worden is vier tabbladen open voor één formulier.\n#volwassenworden #18worden"),
       r("13", "POV: je moet zelf de huisarts bellen.", "aangepast", 19.2, "", 2),
       r("12", "Je OV stopzetten na je studie.", "wacht", 18.0),
+      r("10", "Je DigiD-code komt per post.", "aangepast", 20.9, "", 2),
       r("08", "Zorgtoeslag over 2025? Je kunt hem nog aanvragen.", "goedgekeurd", 25.3, "Zorgtoeslag over 2025? Je kunt hem nog aanvragen.\nDat kan tot en met 31 december. Het gaat niet vanzelf."),
       r("02", "Je eerste brief van de Belastingdienst", "online", 22.0),
     ],
@@ -853,6 +879,7 @@ function demoGegevens() {
       { id: 5, onderwerp: "Briefje legt uit", soort: "tip", status: "goedgekeurd", postdatum: null, gemaakt: new Date(nu - 3e5).toISOString() },
       { id: 3, onderwerp: "Toeslagen terugbetalen", soort: "weetje", status: "ontvangen", postdatum: null, gemaakt: new Date(nu - 6e5).toISOString() }],
     feedback: [{ id: 4, video_nr: "13", versie: 1, over: "video", tijdstip_s: 7.2, tekst: "Kalenderblad komt te laat.", status: "klaar", antwoord: "Het kalenderblad staat nu meteen in beeld (versie 2).", gemaakt: new Date(nu - 864e5).toISOString() },
-      { id: 6, video_nr: "12", versie: 1, over: "video", tijdstip_s: 3.1, tekst: "Tekst te klein.", status: "bezig", antwoord: null, gemaakt: new Date(nu - 6e4).toISOString() }],
+      { id: 6, video_nr: "12", versie: 1, over: "video", tijdstip_s: 3.1, tekst: "Tekst te klein.", status: "bezig", antwoord: null, gemaakt: new Date(nu - 6e4).toISOString() },
+      { id: 7, video_nr: "10", versie: 2, over: "video", tijdstip_s: 1.0, tekst: "Post klinkt Engels.", status: "ontvangen", antwoord: null, gemaakt: new Date(nu - 3e4).toISOString() }],
   };
 }
