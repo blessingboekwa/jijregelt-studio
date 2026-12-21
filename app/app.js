@@ -482,7 +482,7 @@ function feedbackLijst(v, speler) {
     }));
 }
 
-async function videoScherm(nr) {
+async function videoScherm(nr, actueel = () => true) {
   const v = videos.find((x) => x.nr === nr);
   if (!v) return toon(el("a", { class: "terug", href: "#/" }, "‹ Start"), el("p", { class: "leeg" }, "Deze video bestaat niet (meer)."));
 
@@ -491,6 +491,7 @@ async function videoScherm(nr) {
     const { data } = await sb.storage.from("videos").createSignedUrl(v.video_pad, LINK_GELDIG);
     if (data) speler.src = data.signedUrl;
   }
+  if (!actueel()) return;
 
   const acties = el("div", { class: "rechts" });
   let modus = "rust"; // rust | feedback
@@ -762,11 +763,17 @@ async function uitloggen() {
 }
 
 // ---------- route ----------
+// Alleen de laatste navigatie telt: een trager, ouder scherm (bijv. een video
+// die nog laadt) mag een nieuwer scherm niet meer overschrijven.
+let routeNr = 0;
 async function route() {
+  const mijn = ++routeNr;
+  const actueel = () => mijn === routeNr;
   await laadPosters();
+  if (!actueel()) return;
   const h = location.hash;
   let m;
-  if ((m = h.match(/^#\/video\/(\d{2,3})$/))) await videoScherm(m[1]);
+  if ((m = h.match(/^#\/video\/(\d{2,3})$/))) await videoScherm(m[1], actueel);
   else if ((m = h.match(/^#\/script\/(\d+)$/))) scriptScherm(m[1]);
   else if (h === "#/aanvragen") aanvraagScherm();
   else startScherm();
@@ -808,6 +815,10 @@ async function start() {
 }
 
 window.addEventListener("hashchange", () => videos.length && route());
+// Tik op het logo terwijl je al op start staat: geen hashchange, dus zelf verversen.
+document.querySelector(".merk").addEventListener("click", () => {
+  if ((location.hash === "#/" || location.hash === "") && videos.length) route();
+});
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible" || (!demo && !videos.length)) return;
   laadLaptop();
