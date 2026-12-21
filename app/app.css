@@ -137,3 +137,58 @@ a.knop { text-decoration: none; }
 .ttmodus legend { font-size: 12px; color: var(--muted); margin-bottom: 2px; }
 .ttmodus .uitleg { display: inline; }
 .blok.plan a { color: inherit; font-weight: 700; }
+
+/* statistieken */
+:root, .licht { --tt: #1F6FD1; --ig: #D6336C; }
+@media (prefers-color-scheme: dark) { :root:not(.licht) { --tt: #4A9FEA; --ig: #E8628F; } }
+.donker { --tt: #4A9FEA; --ig: #E8628F; }
+.start-knoppen { max-width: 520px; gap: 10px; margin-bottom: 18px; }
+.start-knoppen .aanvraag-knop { margin-bottom: 0; }
+.start-knoppen .knop.rand { flex: 0 0 auto; width: auto; padding: 0 18px; }
+.stat-kop { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+.stat-kop .tabs { max-width: 420px; width: 100%; }
+.stat-kop .tab { white-space: nowrap; padding: 0 12px; }
+@media (min-width: 900px) { .stat-kop .tabs { width: 340px; } }
+.pf-stip { display: inline-block; width: 10px; height: 10px; border-radius: 5px; margin-right: 6px; vertical-align: 0; }
+.pf-stip.tiktok, .balk.tiktok { background: var(--tt); }
+.pf-stip.instagram, .balk.instagram { background: var(--ig); }
+.tegels { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 22px; }
+.tegel { background: var(--card); border-radius: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px; }
+.tegel-kop { font-size: 14px; font-weight: 700; }
+.tegel-getal { font-size: 30px; font-weight: 700; line-height: 1.15; }
+.tegel-label, .tegel-sub { font-size: 13px; color: var(--muted); }
+.grafiek-vak { position: relative; background: var(--card); border-radius: 16px; padding: 8px 6px 2px; }
+.grafiek { width: 100%; height: auto; display: block; touch-action: pan-y; }
+.grafiek .raster { stroke: var(--line); stroke-width: 1; }
+.grafiek .as { fill: var(--muted); font-size: 11px; font-family: inherit; }
+.grafiek .eindlabel { fill: var(--text); font-size: 12px; font-weight: 700; font-family: inherit; }
+.grafiek .lijn { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.grafiek .lijn.tiktok { stroke: var(--tt); }
+.grafiek .lijn.instagram { stroke: var(--ig); }
+.grafiek .punt { stroke: var(--card); stroke-width: 2; }
+.grafiek .punt.tiktok { fill: var(--tt); }
+.grafiek .punt.instagram { fill: var(--ig); }
+.grafiek .kruis { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 3; }
+.tip { position: absolute; top: 6px; transform: translateX(-50%); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; font-size: 13px; display: flex; flex-direction: column; gap: 2px; pointer-events: none; white-space: nowrap; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+.legenda { display: flex; gap: 14px; font-size: 13px; color: var(--muted); }
+.tabel-vak summary { cursor: pointer; font-size: 14px; color: var(--accent); padding: 4px 0; }
+.tabel-vak table, .vergelijk { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.tabel-vak th, .tabel-vak td, .vergelijk th, .vergelijk td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.tabel-vak th:first-child, .tabel-vak td:first-child, .vergelijk th[scope="row"] { text-align: left; font-weight: 400; color: var(--muted); }
+.vergelijk thead th { font-weight: 700; }
+.vergelijk { background: var(--card); border-radius: 16px; overflow: hidden; }
+.top { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.top-rij { background: var(--card); border-radius: 16px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
+.top-titel { font-weight: 700; font-size: 15px; line-height: 1.25; }
+a.top-link .top-titel { text-decoration: underline; text-decoration-color: var(--line); }
+.balk-rij { display: grid; grid-template-columns: 82px 1fr auto; align-items: center; gap: 8px; font-size: 13px; }
+.balk-naam { color: var(--muted); }
+.balk-baan { height: 10px; }
+.balk { display: block; height: 10px; border-radius: 0 4px 4px 0; min-width: 2px; }
+.balk.soortbalk { background: var(--text); opacity: .75; }
+.balk-getal { font-variant-numeric: tabular-nums; text-align: right; min-width: 60px; }
+.soorten { background: var(--card); border-radius: 16px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+@media (min-width: 900px) {
+  .stat-kop { flex-direction: row; align-items: center; justify-content: space-between; }
+  .stat-raster { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; align-items: start; }
+}

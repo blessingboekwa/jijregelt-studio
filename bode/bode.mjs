@@ -13,6 +13,10 @@
 //   node bode.mjs --telegram-koppel  zoek je chat-id na /start aan je bot
 //   node bode.mjs --test-melding     stuur één testmelding (app, anders Telegram)
 //   node bode.mjs --push-sleutels    maak eenmalig de sleutels voor meldingen in de app
+//   node bode.mjs --statistieken [--vernieuw] [--periode 7]
+//                              cijfers van TikTok en Instagram (voor Hermes); --vernieuw haalt eerst op
+//   node bode.mjs --rapport dag|week [--vernieuw]
+//                              dagrapport (gisteren geplaatst) of weekrapport (voor Telegram)
 //
 // Instellingen in bode/.env (zie .env.voorbeeld). De geheime sleutel komt
 // nooit in de app, in git of in het logboek.
@@ -23,11 +27,13 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { maakMelder, maakVapidSleutels } from "./melden.mjs";
 import { maakPoster } from "./posten.mjs";
+import { maakStatistieken } from "./statistieken.mjs";
 
 const HIER = dirname(fileURLToPath(import.meta.url));
 const VERSIE = "2";
 const STUDIO = "https://studio.jijregelthet.nl";
 const ELKE = 60 * 1000; // elke minuut: snel reageren, kost bijna niets
+const STAT_ELKE = 60 * 60 * 1000; // statistieken elk uur (WoopSocial ververst ongeveer één keer per dag)
 
 // ---------- instellingen ----------
 function leesEnv() {
@@ -64,6 +70,9 @@ const waarde = (vlag) => (args.includes(vlag) ? args[args.indexOf(vlag) + 1] || 
 const telegramKoppel = args.includes("--telegram-koppel");
 const telegramTest = args.includes("--test-melding") || args.includes("--telegram-test");
 const pushSleutels = args.includes("--push-sleutels");
+const statistieken = args.includes("--statistieken");
+const rapportArg = args.includes("--rapport") ? waarde("--rapport") : null;
+const vernieuw = args.includes("--vernieuw");
 const cfg = leesEnv();
 
 // ---------- logboek ----------
@@ -129,6 +138,25 @@ function bewaarStaat(staat) {
 const meld = maakMelder({ ...cfg, studio: STUDIO }, log, droog);
 
 const planRonde = maakPoster({ cfg, rest, api, log, meld, droog });
+const stats = maakStatistieken({ cfg, rest, log, droog });
+
+// Elk uur de statistieken ophalen. Mislukt het, dan over een kwartier opnieuw.
+async function statRonde(staat) {
+  if (!cfg.woopSleutel || Date.now() - (staat.statPoging || 0) < (staat.statFout ? 15 * 60 * 1000 : STAT_ELKE)) return;
+  staat.statPoging = Date.now();
+  try {
+    await stats.haalOp();
+    staat.statFout = false;
+  } catch (err) {
+    if (/PGRST205|42P01| 404 /.test(err.message) && !/WoopSocial/.test(err.message)) {
+      staat.statFout = false; // statistieken.sql staat nog niet in de database: wacht een uur
+      return;
+    }
+    staat.statFout = true;
+    log(`Statistieken: ${err.message}`);
+    await stats.bewaarFout(err);
+  }
+}
 
 // Meld iets één keer (onthoudt wat al gemeld is in staat.json).
 async function meldEenKeer(staat, sleutel, bericht) {
@@ -237,6 +265,7 @@ async function ronde() {
   }
 
   await fase2(staat);
+  await statRonde(staat);
   bewaarStaat(staat);
   await planRonde().catch((err) => log(`Posten: ${err.message}`));
 
@@ -370,6 +399,26 @@ function maakPushSleutels() {
   console.log("Sleutels gemaakt. Openbare sleutel (voor app/config.js):", publiek);
 }
 
+// Statistieken of rapport tonen (Hermes stuurt de uitvoer door naar Telegram).
+async function toonStatistieken() {
+  if (rapportArg !== null && !["dag", "week"].includes(rapportArg)) stop("Gebruik: --rapport dag of --rapport week");
+  if (vernieuw) {
+    try {
+      await stats.haalOp();
+    } catch (err) {
+      log(`Statistieken: ${err.message}`);
+      console.log("Nieuwe cijfers ophalen lukte niet; dit zijn de laatst bewaarde.\n");
+    }
+  }
+  const periode = Math.min(366, Math.max(1, parseInt(waarde("--periode"), 10) || 7));
+  try {
+    console.log(rapportArg === "dag" ? await stats.dagrapport() : rapportArg === "week" ? await stats.weekrapport() : await stats.overzicht(periode));
+  } catch (err) {
+    if (/PGRST205|42P01/.test(err.message)) stop("De statistieken staan nog niet in de database (supabase/statistieken.sql).");
+    throw err;
+  }
+}
+
 async function markeerOnline(lijst) {
   const nrs = lijst.split(",").map((s) => s.trim()).filter((s) => /^\d{2,3}$/.test(s));
   if (!nrs.length) stop("Gebruik: node bode.mjs --online 01,02,03");
@@ -386,12 +435,13 @@ try {
   else if (telegramKoppel) await koppelTelegram();
   else if (telegramTest) console.log((await meld({ titel: "Test vanuit de studio", tekst: "Meldingen werken." })) ? "Testmelding verstuurd." : "Niet verstuurd.");
   else if (pushSleutels) maakPushSleutels();
+  else if (statistieken || rapportArg !== null) await toonStatistieken();
   else await ronde();
 } catch (err) {
   log(`Fout: ${err.message}`);
   if (!blijf) process.exit(1);
 }
-if (blijf && onlineArg === null && !werk && !overzicht && aanvraagArg === null && !telegramKoppel && !telegramTest && !pushSleutels) {
+if (blijf && onlineArg === null && !werk && !overzicht && aanvraagArg === null && !telegramKoppel && !telegramTest && !pushSleutels && !statistieken && rapportArg === null) {
   log("De bode draait. Elke minuut kijkt hij of er iets nieuws is.");
   const elkeKeer = () => ronde().catch((err) => log(`Fout: ${err.message}`)).finally(startKlus);
   startKlus();

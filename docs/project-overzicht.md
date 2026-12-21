@@ -18,6 +18,7 @@ Werkwijze: Blessing vraagt een video aan, Claude schrijft een script, Blessing k
 | Klusjesman | `bode/klus.mjs` + `bode/maken.mjs` | Maakt scripts en video's en verwerkt feedback. Één klus tegelijk (`klus.lock`). Hermes en de bode starten hem. |
 | Posten | `bode/posten.mjs` | Zet ingeplande video's in WoopSocial, dat ze op TikTok/Instagram plaatst. |
 | Videoproject | `C:\Users\b.boekwa\Apps\tiktok-videos` (Remotion) | Hier staan de video's, stemmen (ElevenLabs) en renders. Eigen CLAUDE.md. |
+| Statistieken | `bode/statistieken.mjs` | Haalt elk uur de cijfers van TikTok en Instagram op bij WoopSocial (alleen lezen). Scherm "Statistieken" in de app; `--statistieken` en `--rapport dag|week` voor Hermes. SQL: `supabase/statistieken.sql`. |
 | Hermes | `hermes/` | Assistent van Blessing die de klusjesman start en overzichten geeft. |
 
 ## Schermen in de app
@@ -25,6 +26,7 @@ Werkwijze: Blessing vraagt een video aan, Claude schrijft een script, Blessing k
 - **Start:** knop "Nieuwe video aanvragen", dan blokken: *Wacht op jou*, *Feedback gegeven*, *Aangevraagd*, *Ingepland*, *Goedgekeurd*, *Online*.
 - **Video:** afspelen, goedkeuren, feedback geven op een tijdstip of op de caption, voorrang geven aan feedback, inplannen (TikTok/Instagram, tijd, caption).
 - **Script:** tekst aanpassen en goedkeuren, of afwijzen met reden.
+- **Statistieken:** periode 7 dagen, 30 dagen of alles; tegels per platform, weergaven per dag, top video's, per soort, TikTok vs Instagram.
 - **Aanvraag:** onderwerp, soort (weetje, tip, herkenning, bouwupdate, peiling, anders), gewenste datum, toelichting.
 
 Kleuren van labels: oranje = wacht op Blessing, roze = feedback gegeven, blauw = nieuwe versie, paars = script of ingepland, zandkleurig = Claude is bezig met een aanvraag, groen = goedgekeurd, grijs = online.
@@ -52,8 +54,8 @@ Een goedgekeurd script, ook met aangepaste tekst, geldt eveneens als akkoord voo
 ## Werkwijze voor wijzigingen
 
 - Git-branch `automatisch` is de werkbranch; `main` is wat online staat. Wijzigingen: commit op `automatisch`, `main` bijwerken (fast-forward) en pushen.
-- Na elke app-wijziging het cachenummer in `app/sw.js` ophogen (nu `studio-v7`).
-- Database-wijzigingen: een SQL-bestand in `supabase/`, draaien in de Supabase SQL Editor. Het zijn alleen toevoegingen en veilig om opnieuw te draaien: `schema.sql`, `toegang.sql`, `fase2.sql`, `push.sql`, `fase3.sql`, `voorrang.sql`.
+- Na elke app-wijziging het cachenummer in `app/sw.js` ophogen (nu `studio-v8`).
+- Database-wijzigingen: een SQL-bestand in `supabase/`, draaien in de Supabase SQL Editor. Het zijn alleen toevoegingen en veilig om opnieuw te draaien: `schema.sql`, `toegang.sql`, `fase2.sql`, `push.sql`, `fase3.sql`, `voorrang.sql`, `statistieken.sql`.
 - De GitHub-publicatie mislukt af en toe met "No artifacts named github-pages": gewoon opnieuw starten (`gh run rerun`).
 
 ## Wat Blessing het liefst heeft

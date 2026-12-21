@@ -110,3 +110,18 @@ Keurt Blessing een script goed in de studio, dan maakt de klusjesman (`bode/klus
 Feedback in de studio: Claude Code past de video aan (alleen in de map van die video, nooit voice.json), daarna opnieuw renderen. Feedback die andere gesproken tekst vraagt, voert hij niet uit (dat kost credits). Video's die online staan worden nooit aangepast.
 
 Staan er niet-opgeslagen wijzigingen in het videoproject, dan wacht de klus (melding "Klus wacht even").
+
+## Statistieken (TikTok en Instagram)
+
+De bode haalt elk uur de cijfers op bij WoopSocial (alleen lezen) en zet ze in Supabase. In de studio staan ze onder **Statistieken**: weergaven en volgers per platform, weergaven per dag, top video's, per soort video en TikTok naast Instagram. WoopSocial ververst de cijfers ongeveer één keer per dag; de TikTok-accountcijfers lopen soms een paar dagen achter.
+
+1. **Database (jij):** plak `supabase/statistieken.sql` in de SQL Editor en klik Run.
+2. **Bode herstarten (Claude):** de lopende bode kent de nieuwe code pas na een herstart (of na opnieuw inloggen op de laptop).
+3. **Test:** `node bode/bode.mjs --statistieken --vernieuw` en `--rapport dag` / `--rapport week`.
+4. **Rapporten via Telegram (Hermes, zonder AI):**
+   - Kopieer `hermes/jrt-rapport-dag.py` en `hermes/jrt-rapport-week.py` naar `%LOCALAPPDATA%\hermes\scripts\`.
+   - `hermes cron create "0 9 * * *" --no-agent --script jrt-rapport-dag.py --deliver telegram --no-wrap-response --name jrt-dagrapport`
+   - `hermes cron create "0 9 * * 1" --no-agent --script jrt-rapport-week.py --deliver telegram --no-wrap-response --name jrt-weekrapport`
+5. **Op verzoek:** vraag Hermes in Telegram bijvoorbeeld "hoe doen de video's het deze week?". Hij draait `--statistieken --vernieuw` (zie `hermes/SOUL-project.md`).
+
+De soort van een video komt uit het script in de studio of, voor oudere video's, uit de mapnaam in het videoproject (`12-wist-je-dat-…` = weetje, `vraag-…` = peiling).

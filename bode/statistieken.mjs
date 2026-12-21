@@ -1,0 +1,232 @@
+// Statistieken van TikTok en Instagram, via WoopSocial. Alleen lezen: dit bestand
+// post, plant of verwijdert nooit iets.
+//
+// - haalOp()        cijfers ophalen bij WoopSocial en in Supabase zetten (de bode doet dit elk uur)
+// - overzicht(n)    kort overzicht van de laatste n dagen (voor Hermes: --statistieken)
+// - dagrapport()    video's die gisteren online kwamen, met hun eerste cijfers (--rapport dag)
+// - weekrapport()   samenvatting van de afgelopen 7 dagen (--rapport week)
+//
+// WoopSocial verzamelt de cijfers ongeveer één keer per dag. Vaker ophalen maakt
+// ze niet verser; de rapporten zeggen daarom altijd tot wanneer de cijfers lopen.
+
+import { existsSync, readdirSync } from "node:fs";
+import { resolve } from "node:path";
+
+const WOOP = "https://api.woopsocial.com/v1";
+const NAAM = { tiktok: "TikTok", instagram: "Instagram", youtube: "YouTube" };
+const METRIEK = { followers: "volgers", views: "weergaven", likes: "likes", comments: "reacties", shares: "shares", saves: "saves" };
+const TELLERS = ["weergaven", "likes", "reacties", "shares", "saves"];
+
+const TZ = "Europe/Amsterdam";
+// Datum als JJJJ-MM-DD in Nederlandse tijd.
+export const dagNL = (d = new Date()) => new Date(d).toLocaleDateString("sv-SE", { timeZone: TZ });
+const plusDagen = (dag, n) => {
+  const d = new Date(`${dag}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+const getal = (n) => (n == null ? "–" : Number(n).toLocaleString("nl-NL"));
+const korteDag = (dag) => new Date(`${dag}T12:00:00Z`).toLocaleDateString("nl-NL", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+const tijdNL = (iso) => new Date(iso).toLocaleString("nl-NL", { timeZone: TZ, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const verschil = (nu, toen) => {
+  if (!toen) return "";
+  const p = Math.round(((nu - toen) / toen) * 100);
+  return ` (${p >= 0 ? "+" : ""}${p}% t.o.v. de periode ervoor)`;
+};
+const eersteRegel = (t) => String(t || "").split(/\r?\n/)[0].trim();
+const platformVan = (p) => String(p || "").toLowerCase();
+
+// Soort uit de mapnaam in het videoproject (bijv. "12-wist-je-dat-ov-stopzetten"),
+// voor oudere video's die nog geen script in de studio hadden.
+const MAP_SOORT = [[/^wist-je-dat|^weetje/, "weetje"], [/^tip/, "tip"], [/^herkenning/, "herkenning"], [/^bouwupdate/, "bouwupdate"], [/^peiling|^vraag/, "peiling"]];
+function soortenUitMappen(out) {
+  const map = resolve(out, "../src/videos");
+  if (!existsSync(map)) return {};
+  const r = {};
+  for (const naam of readdirSync(map)) {
+    const m = naam.match(/^(\d{2,3})-(.+)$/);
+    if (m) r[m[1]] = (MAP_SOORT.find(([re]) => re.test(m[2])) || [null, "anders"])[1];
+  }
+  return r;
+}
+const meervoud = (n, een, meer) => `${getal(n)} ${n === 1 ? een : meer}`;
+
+export function maakStatistieken({ cfg, rest, log, droog }) {
+  async function woop(pad) {
+    const r = await fetch(WOOP + pad, { headers: { Authorization: `Bearer ${cfg.woopSleutel}` } });
+    const tekst = await r.text();
+    if (!r.ok) throw new Error(`WoopSocial GET ${pad.split("?")[0]}: ${r.status} ${tekst.slice(0, 200)}`);
+    return tekst ? JSON.parse(tekst) : null;
+  }
+  const upsert = (tabel, rijen) =>
+    rijen.length && !droog
+      ? rest(tabel, { method: "POST", headers: { "Content-Type": "application/json", Prefer: "resolution=merge-duplicates" }, body: JSON.stringify(rijen) })
+      : null;
+
+  // ---------- ophalen ----------
+  async function haalOp() {
+    if (!cfg.woopSleutel) throw new Error("WOOPSOCIAL_API_KEY ontbreekt in bode/.env.");
+    const vandaag = dagNL();
+    const accounts = (await woop("/social-accounts")).filter((a) => a.status === "CONNECTED");
+
+    // Per account per dag (laatste 35 dagen).
+    const accountRijen = [];
+    for (const a of accounts) {
+      const data = await woop(`/social-accounts/${a.id}/analytics?startDate=${plusDagen(vandaag, -34)}&endDate=${vandaag}`);
+      const perDag = {};
+      for (const [sleutel, kolom] of Object.entries(METRIEK)) {
+        for (const p of data?.metrics?.[sleutel]?.points || []) {
+          (perDag[p.date] ||= { platform: platformVan(a.platform), dag: p.date, volgers: null, weergaven: null, likes: null, reacties: null, shares: null, saves: null })[kolom] = p.value;
+        }
+      }
+      accountRijen.push(...Object.values(perDag));
+    }
+
+    // Per post (laatste 365 dagen), met paginering.
+    const posts = [];
+    let cursor = "";
+    do {
+      const data = await woop(`/social-account-posts/analytics?startDate=${plusDagen(vandaag, -365)}&endDate=${vandaag}&limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+      posts.push(...(data.socialAccountPosts || []));
+      cursor = data.nextCursor || "";
+    } while (cursor);
+
+    // Koppelen aan de studio: inplanning (WoopSocial-post) -> video -> soort uit het script.
+    const inpl = (await rest("inplanningen?select=video_nr,woop_post_id&woop_post_id=not.is.null").catch(() => [])) || [];
+    const vids = (await rest("videos?select=nr,caption")) || [];
+    const scr = (await rest("scripts?select=nr,soort&nr=not.is.null&soort=not.is.null&order=id").catch(() => [])) || [];
+    const videoVanPost = Object.fromEntries(inpl.map((i) => [i.woop_post_id, i.video_nr]));
+    const videoVanCaption = Object.fromEntries(vids.filter((v) => eersteRegel(v.caption)).map((v) => [eersteRegel(v.caption), v.nr]));
+    const soortVanVideo = { ...(cfg.out ? soortenUitMappen(cfg.out) : {}), ...Object.fromEntries(scr.map((s) => [s.nr, s.soort])) };
+
+    const nu = new Date().toISOString();
+    const postRijen = posts.map((p) => {
+      const nr = videoVanPost[p.postId] || videoVanCaption[eersteRegel(p.text)] || null;
+      const m = p.metrics || {};
+      return {
+        id: p.socialAccountPostId, post_id: p.postId, platform: platformVan(p.platform),
+        video_nr: nr, soort: (nr && soortVanVideo[nr]) || null,
+        tekst: String(p.text || "").slice(0, 2200), url: p.externalPostUrl || null,
+        geplaatst: p.deliveryCompletedAt,
+        weergaven: m.views ?? null, likes: m.likes ?? null, reacties: m.comments ?? null, shares: m.shares ?? null, saves: m.saves ?? null,
+        gemeten: p.metricsCollectedAt || null, opgehaald: nu,
+      };
+    }).filter((r) => r.geplaatst);
+    const dagRijen = postRijen.filter((r) => r.gemeten).map((r) => ({ id: r.id, dag: dagNL(r.gemeten), ...Object.fromEntries(TELLERS.map((k) => [k, r[k]])) }));
+
+    await upsert("stat_accounts", accountRijen);
+    await upsert("stat_posts", postRijen);
+    await upsert("stat_posts_dag", dagRijen);
+    await upsert("stat_status", [{ id: 1, opgehaald: nu, fout: null }]);
+    log(`${droog ? "(droog) " : ""}Statistieken opgehaald: ${accounts.length} accounts, ${accountRijen.length} dagen, ${postRijen.length} posts (${postRijen.filter((r) => r.video_nr).length} gekoppeld aan een video).`);
+    return { accounts: accounts.length, dagen: accountRijen.length, posts: postRijen.length };
+  }
+
+  async function bewaarFout(err) {
+    if (droog) return;
+    await rest("stat_status?id=eq.1", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fout: err.message.slice(0, 300) }) }).catch(() => {});
+  }
+
+  // ---------- lezen voor de rapporten ----------
+  async function lees() {
+    const [acc, posts, vids, status] = await Promise.all([
+      rest("stat_accounts?select=*&order=dag"),
+      rest("stat_posts?select=*&order=geplaatst.desc"),
+      rest("videos?select=nr,titel"),
+      rest("stat_status?select=*"),
+    ]);
+    const titel = Object.fromEntries(vids.map((v) => [v.nr, v.titel]));
+    return { acc, posts, titel, status: status[0] || null };
+  }
+  const naamVan = (p, titel) => (p.video_nr && titel[p.video_nr] ? `${p.video_nr} ${titel[p.video_nr]}` : eersteRegel(p.tekst).slice(0, 70) || "(zonder tekst)");
+  const platforms = (acc, posts) => [...new Set([...acc.map((a) => a.platform), ...posts.map((p) => p.platform)])].sort();
+
+  // Per platform: weergaven in [van, tot] en de periode ervoor, laatste volgers, laatste dag met cijfers.
+  function accountCijfers(acc, platform, van, tot, dagen) {
+    const rijen = acc.filter((a) => a.platform === platform);
+    const som = (a, b) => rijen.filter((r) => r.dag >= a && r.dag <= b).reduce((s, r) => s + (r.weergaven || 0), 0);
+    const metVolgers = rijen.filter((r) => r.volgers != null);
+    const volgersNu = metVolgers.at(-1)?.volgers ?? null;
+    const volgersToen = metVolgers.filter((r) => r.dag < van).at(-1)?.volgers ?? metVolgers[0]?.volgers ?? null;
+    const laatsteDag = rijen.filter((r) => r.weergaven).at(-1)?.dag || null;
+    return { weergaven: som(van, tot), ervoor: som(plusDagen(van, -dagen), plusDagen(van, -1)), volgersNu, volgersGroei: volgersNu != null && volgersToen != null ? volgersNu - volgersToen : null, laatsteDag };
+  }
+  // Dezelfde video op meerdere platforms samenvoegen.
+  function perVideo(posts) {
+    const groepen = {};
+    for (const p of posts) (groepen[p.video_nr ? `v${p.video_nr}` : p.post_id] ||= []).push(p);
+    return Object.values(groepen).map((g) => ({ posts: g, eerste: g[0], weergaven: g.reduce((s, p) => s + (p.weergaven || 0), 0) }));
+  }
+  function perSoort(posts) {
+    const s = {};
+    for (const v of perVideo(posts.filter((p) => p.gemeten))) {
+      const k = v.eerste.soort || "onbekend";
+      (s[k] ||= { aantal: 0, weergaven: 0 }).aantal++;
+      s[k].weergaven += v.weergaven;
+    }
+    return Object.entries(s).map(([soort, x]) => ({ soort, aantal: x.aantal, gem: Math.round(x.weergaven / x.aantal) })).sort((a, b) => b.gem - a.gem);
+  }
+  const voet = (status) => (status ? `Cijfers opgehaald ${tijdNL(status.opgehaald)}. WoopSocial ververst ongeveer één keer per dag.` : "Nog geen cijfers opgehaald.");
+
+  function blokPeriode({ acc, posts, titel }, van, tot, dagen) {
+    const regels = [];
+    for (const pf of platforms(acc, posts)) {
+      const c = accountCijfers(acc, pf, van, tot, dagen);
+      regels.push(`${NAAM[pf] || pf}: ${getal(c.weergaven)} weergaven${verschil(c.weergaven, c.ervoor)}, ${c.volgersNu == null ? "volgers onbekend" : meervoud(c.volgersNu, "volger", "volgers")}${c.volgersGroei ? ` (${c.volgersGroei > 0 ? "+" : ""}${c.volgersGroei})` : ""}${c.laatsteDag && c.laatsteDag < plusDagen(tot, -1) ? `. Accountcijfers t/m ${korteDag(c.laatsteDag)}` : ""}.`);
+    }
+    const inPeriode = posts.filter((p) => dagNL(p.geplaatst) >= van && dagNL(p.geplaatst) <= tot);
+    const videos = perVideo(inPeriode).sort((a, b) => b.weergaven - a.weergaven);
+    regels.push("", `${videos.length} video${videos.length === 1 ? "" : "'s"} geplaatst.`);
+    if (videos.length) {
+      regels.push("Top 3:");
+      videos.slice(0, 3).forEach((v, i) => regels.push(`${i + 1}. ${naamVan(v.eerste, titel)}: ${getal(v.weergaven)} (${v.posts.map((p) => `${NAAM[p.platform] || p.platform} ${getal(p.weergaven)}`).join(", ")})`));
+      const soorten = perSoort(inPeriode).filter((s) => s.soort !== "onbekend");
+      if (soorten.length) regels.push("", `Beste soort: ${soorten[0].soort} (gemiddeld ${getal(soorten[0].gem)} weergaven per video).`);
+      const pp = {};
+      for (const p of inPeriode.filter((x) => x.gemeten)) (pp[p.platform] ||= []).push(p.weergaven || 0);
+      regels.push(`Gemiddeld per video: ${Object.entries(pp).map(([pf, l]) => `${NAAM[pf] || pf} ${getal(Math.round(l.reduce((a, b) => a + b, 0) / l.length))}`).join(", ")}.`);
+    }
+    return regels;
+  }
+
+  async function overzicht(dagen = 7) {
+    const d = await lees();
+    const tot = dagNL();
+    const van = plusDagen(tot, -(dagen - 1));
+    return [`Statistieken laatste ${dagen} dagen (${korteDag(van)} t/m ${korteDag(tot)})`, "", ...blokPeriode(d, van, tot, dagen), "", voet(d.status)].join("\n");
+  }
+
+  async function dagrapport() {
+    const d = await lees();
+    const gisteren = plusDagen(dagNL(), -1);
+    const videos = perVideo(d.posts.filter((p) => dagNL(p.geplaatst) === gisteren));
+    const regels = [`Dagrapport ${korteDag(gisteren)}`, ""];
+    if (!videos.length) regels.push("Gisteren is er niets geplaatst.");
+    for (const v of videos) {
+      regels.push(naamVan(v.eerste, d.titel));
+      for (const p of v.posts) {
+        const c = [`${getal(p.weergaven)} weergaven`, `${getal(p.likes)} likes`, `${getal(p.reacties)} reacties`, `${getal(p.shares)} shares`];
+        if (p.platform === "instagram") c.push(`${getal(p.saves)} saves`);
+        regels.push(`  ${NAAM[p.platform] || p.platform}: ${p.gemeten ? c.join(", ") : "nog geen cijfers"}${p.gemeten ? ` (gemeten ${tijdNL(p.gemeten)})` : ""}`);
+      }
+      regels.push("");
+    }
+    // Hoe de rest het deed: weergaven op accountniveau gisteren.
+    const gist = platforms(d.acc, d.posts).map((pf) => {
+      const r = d.acc.find((a) => a.platform === pf && a.dag === gisteren);
+      return r && r.weergaven != null ? `${NAAM[pf] || pf} ${getal(r.weergaven)}` : null;
+    }).filter(Boolean);
+    if (gist.length) regels.push(`Alle video's samen gisteren: ${gist.join(", ")} weergaven.`);
+    regels.push(voet(d.status));
+    return regels.join("\n");
+  }
+
+  async function weekrapport() {
+    const d = await lees();
+    const tot = plusDagen(dagNL(), -1);
+    const van = plusDagen(tot, -6);
+    return [`Weekrapport ${korteDag(van)} t/m ${korteDag(tot)}`, "", ...blokPeriode(d, van, tot, 7), "", voet(d.status)].join("\n");
+  }
+
+  return { haalOp, bewaarFout, overzicht, dagrapport, weekrapport };
+}

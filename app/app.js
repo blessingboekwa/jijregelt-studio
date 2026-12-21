@@ -448,7 +448,9 @@ function startScherm() {
   const breed = matchMedia("(min-width: 900px)").matches;
   toon(
     meldingenBlok(),
-    el("a", { class: "knop aanvraag-knop", href: "#/aanvragen" }, "+ Nieuwe video aanvragen"),
+    el("div", { class: "rij start-knoppen" },
+      el("a", { class: "knop aanvraag-knop", href: "#/aanvragen" }, "+ Nieuwe video aanvragen"),
+      el("a", { class: "knop rand aanvraag-knop", href: "#/statistieken" }, "Statistieken")),
     el("div", { class: "kolommen" },
       el("div", {},
         sectie("Wacht op jou", [...wachtScripts.map(kaartScript), ...wachtVideos.map(kaartVideo)], "Niets te doen. Alles is bekeken."),
@@ -787,6 +789,272 @@ async function uitloggen() {
   inlogScherm();
 }
 
+// ---------- statistieken (TikTok en Instagram, via WoopSocial) ----------
+// De bode haalt de cijfers elk uur op; WoopSocial ververst ze ongeveer één keer per dag.
+const STAT_PLATFORM = { tiktok: "TikTok", instagram: "Instagram" };
+const STAT_PERIODES = [[7, "7 dagen"], [30, "30 dagen"], [0, "Alles"]];
+let statPeriode = 7;
+let statAlles = false;
+const SVG = "http://www.w3.org/2000/svg";
+
+function svgEl(tag, attrs = {}, ...kids) {
+  const n = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, v);
+  for (const kid of kids.flat()) if (kid != null) n.append(kid);
+  return n;
+}
+const getal = (n) => (n == null ? "–" : Number(n).toLocaleString("nl-NL"));
+const dagNL = (d = new Date()) => new Date(d).toLocaleDateString("sv-SE", { timeZone: "Europe/Amsterdam" });
+function plusDagen(dag, n) {
+  const d = new Date(`${dag}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+const korteDag = (dag) => new Date(`${dag}T12:00:00Z`).toLocaleDateString("nl-NL", { day: "numeric", month: "short", timeZone: "UTC" });
+const eersteRegel = (t) => String(t || "").split(/\r?\n/)[0].trim();
+// Breedte via CSSOM: de Content Security Policy staat geen style-attributen toe.
+function balk(klasse, pct) {
+  const b = el("span", { class: `balk ${klasse}` });
+  b.style.width = `${Math.max(1, Math.min(100, pct))}%`;
+  return b;
+}
+const platformStip = (pf) => el("span", { class: `pf-stip ${pf}`, "aria-hidden": "true" });
+
+async function laadStatistieken() {
+  if (demo) return demoStatistieken();
+  const [a, p, s] = await Promise.all([
+    sb.from("stat_accounts").select("*").order("dag"),
+    sb.from("stat_posts").select("*").order("geplaatst", { ascending: false }),
+    sb.from("stat_status").select("*").maybeSingle(),
+  ]);
+  if (a.error || p.error) return null; // statistieken.sql nog niet gedraaid
+  return { acc: a.data, posts: p.data, status: s.data };
+}
+
+// Welke dagen horen bij de gekozen periode (en de periode ervoor, om te vergelijken).
+function statBereik(st) {
+  const tot = dagNL();
+  if (statPeriode) return { van: plusDagen(tot, -(statPeriode - 1)), tot, dagen: statPeriode };
+  const eerste = [...st.acc.filter((r) => r.weergaven).map((r) => r.dag), ...st.posts.map((p) => dagNL(p.geplaatst))].sort()[0] || tot;
+  const dagen = Math.round((Date.parse(tot) - Date.parse(eerste)) / 864e5) + 1;
+  return { van: eerste, tot, dagen };
+}
+const statPlatforms = (st) => [...new Set([...st.acc.map((a) => a.platform), ...st.posts.map((p) => p.platform)])]
+  .sort((a, b) => Object.keys(STAT_PLATFORM).indexOf(a) - Object.keys(STAT_PLATFORM).indexOf(b));
+const pfNaam = (pf) => STAT_PLATFORM[pf] || pf;
+
+function perVideo(posts) {
+  const g = {};
+  for (const p of posts) (g[p.video_nr ? `v${p.video_nr}` : p.post_id] ||= []).push(p);
+  return Object.values(g).map((lijst) => {
+    const per = Object.fromEntries(lijst.map((p) => [p.platform, p]));
+    return { lijst, per, eerste: lijst[0], weergaven: lijst.reduce((s, p) => s + (p.weergaven || 0), 0), likes: lijst.reduce((s, p) => s + (p.likes || 0), 0) };
+  });
+}
+function videoNaam(p) {
+  const v = p.video_nr && videos.find((x) => x.nr === p.video_nr);
+  return v ? v.titel : eersteRegel(p.tekst).slice(0, 80) || "(zonder tekst)";
+}
+
+// Bovenaan: per platform volgers en weergaven, met het verschil met de periode ervoor.
+function statTegels(st, { van, tot, dagen }) {
+  return el("div", { class: "tegels" }, statPlatforms(st).map((pf) => {
+    const rijen = st.acc.filter((r) => r.platform === pf);
+    const som = (a, b) => rijen.filter((r) => r.dag >= a && r.dag <= b).reduce((s, r) => s + (r.weergaven || 0), 0);
+    const nu = som(van, tot);
+    const ervoor = statPeriode ? som(plusDagen(van, -dagen), plusDagen(van, -1)) : 0;
+    const volgers = rijen.filter((r) => r.volgers != null);
+    const volgersNu = volgers.at(-1)?.volgers ?? null;
+    const volgersToen = volgers.filter((r) => r.dag < van).at(-1)?.volgers ?? volgers[0]?.volgers ?? null;
+    const groei = volgersNu != null && volgersToen != null ? volgersNu - volgersToen : null;
+    const pct = ervoor ? Math.round(((nu - ervoor) / ervoor) * 100) : null;
+    const laatste = rijen.filter((r) => r.weergaven).at(-1)?.dag;
+    return el("div", { class: "tegel" },
+      el("span", { class: "tegel-kop" }, platformStip(pf), pfNaam(pf)),
+      el("span", { class: "tegel-getal" }, getal(nu)),
+      el("span", { class: "tegel-label" }, `weergaven${pct != null ? ` · ${pct >= 0 ? "+" : ""}${pct}% t.o.v. ervoor` : ""}`),
+      el("span", { class: "tegel-sub" }, `${getal(volgersNu)} ${volgersNu === 1 ? "volger" : "volgers"}${groei ? ` (${groei > 0 ? "+" : ""}${groei})` : ""}`),
+      laatste && laatste < plusDagen(tot, -2) ? el("span", { class: "tegel-sub" }, `Accountcijfers t/m ${korteDag(laatste)}`) : null);
+  }));
+}
+
+// Lijngrafiek: weergaven per dag, per platform. Ontbrekende dagen zijn een gat, geen nul.
+function statLijn(st, { van, tot }) {
+  const pfs = statPlatforms(st);
+  const dagen = [];
+  for (let d = van; d <= tot; d = plusDagen(d, 1)) dagen.push(d);
+  const waarde = (pf, d) => st.acc.find((r) => r.platform === pf && r.dag === d)?.weergaven ?? null;
+  const reeks = Object.fromEntries(pfs.map((pf) => [pf, dagen.map((d) => waarde(pf, d))]));
+  const max = Math.max(10, ...Object.values(reeks).flat().filter((v) => v != null));
+  const stap = 10 ** Math.floor(Math.log10(max / 4));
+  const top = Math.ceil(max / 4 / stap) * stap * 4;
+  const B = 640, H = 220, L = 44, R = 70, T = 12, O = 26;
+  const x = (i) => L + (dagen.length === 1 ? (B - L - R) / 2 : (i / (dagen.length - 1)) * (B - L - R));
+  const y = (v) => T + (1 - v / top) * (H - T - O);
+  const kids = [];
+  for (let k = 0; k <= 4; k++) {
+    const v = (top / 4) * k;
+    kids.push(svgEl("line", { x1: L, x2: B - R, y1: y(v), y2: y(v), class: "raster" }),
+      svgEl("text", { x: L - 6, y: y(v) + 4, class: "as", "text-anchor": "end" }, getal(v)));
+  }
+  const labels = dagen.length <= 8 ? dagen.map((_, i) => i) : [0, Math.round((dagen.length - 1) / 2), dagen.length - 1];
+  for (const i of labels) kids.push(svgEl("text", { x: x(i), y: H - 6, class: "as", "text-anchor": "middle" }, korteDag(dagen[i])));
+  const eindes = [];
+  for (const pf of pfs) {
+    let pad = "";
+    reeks[pf].forEach((v, i) => { if (v != null) pad += `${pad && reeks[pf][i - 1] != null ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`; });
+    kids.push(svgEl("path", { d: pad, class: `lijn ${pf}` }));
+    const li = reeks[pf].findLastIndex((v) => v != null);
+    if (li >= 0) {
+      kids.push(svgEl("circle", { cx: x(li), cy: y(reeks[pf][li]), r: 4, class: `punt ${pf}` }));
+      eindes.push({ pf, x: x(li), y: y(reeks[pf][li]) });
+    }
+  }
+  // Namen aan het eind van de lijnen, uit elkaar als ze botsen.
+  eindes.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < eindes.length; i++) if (eindes[i].y - eindes[i - 1].y < 14) eindes[i].y = eindes[i - 1].y + 14;
+  for (const e of eindes) kids.push(svgEl("text", { x: e.x + 8, y: e.y + 4, class: "eindlabel" }, pfNaam(e.pf)));
+  const kruis = svgEl("line", { y1: T, y2: H - O, class: "kruis", visibility: "hidden" });
+  kids.push(kruis);
+  const svg = svgEl("svg", { viewBox: `0 0 ${B} ${H}`, class: "grafiek", role: "img", "aria-label": "Weergaven per dag per platform" }, kids);
+  const tip = el("div", { class: "tip", hidden: true });
+  const vak = el("div", { class: "grafiek-vak" }, svg, tip);
+  const wijs = (e) => {
+    const r = svg.getBoundingClientRect();
+    const px = ((e.clientX - r.left) / r.width) * B;
+    const i = Math.max(0, Math.min(dagen.length - 1, Math.round(((px - L) / (B - L - R)) * (dagen.length - 1))));
+    kruis.setAttribute("x1", x(i)); kruis.setAttribute("x2", x(i)); kruis.setAttribute("visibility", "visible");
+    tip.replaceChildren(el("strong", {}, korteDag(dagen[i])),
+      ...pfs.map((pf) => el("span", {}, platformStip(pf), `${pfNaam(pf)}: ${getal(reeks[pf][i])}`)));
+    tip.hidden = false;
+    const links = (x(i) / B) * r.width;
+    tip.style.left = `${Math.min(Math.max(links, 70), r.width - 70)}px`;
+  };
+  svg.addEventListener("pointermove", wijs);
+  svg.addEventListener("pointerdown", wijs);
+  svg.addEventListener("pointerleave", () => { tip.hidden = true; kruis.setAttribute("visibility", "hidden"); });
+  const tabel = el("details", { class: "tabel-vak" }, el("summary", {}, "Toon als tabel"),
+    el("table", {}, el("thead", {}, el("tr", {}, el("th", {}, "Dag"), pfs.map((pf) => el("th", {}, pfNaam(pf))))),
+      el("tbody", {}, dagen.slice().reverse().map((d) => el("tr", {}, el("td", {}, korteDag(d)), pfs.map((pf) => el("td", {}, getal(waarde(pf, d)))))))));
+  return el("section", { class: "sectie" },
+    el("h2", {}, "Weergaven per dag"),
+    el("div", { class: "legenda" }, pfs.map((pf) => el("span", {}, platformStip(pf), pfNaam(pf)))),
+    vak, tabel);
+}
+
+// Top video's: totaal en per platform naast elkaar.
+function statTop(st, { van, tot }) {
+  const pfs = statPlatforms(st);
+  const lijst = perVideo(st.posts.filter((p) => dagNL(p.geplaatst) >= van && dagNL(p.geplaatst) <= tot)).sort((a, b) => b.weergaven - a.weergaven);
+  const max = Math.max(1, ...lijst.flatMap((v) => v.lijst.map((p) => p.weergaven || 0)));
+  const zichtbaar = statAlles ? lijst : lijst.slice(0, 5);
+  const rij = (v, i) => {
+    const nr = v.eerste.video_nr;
+    const kop = el("span", { class: "top-titel" }, `${i + 1}. ${videoNaam(v.eerste)}`);
+    return el("li", { class: "top-rij" },
+      nr && videos.some((x) => x.nr === nr) ? el("a", { href: `#/video/${nr}`, class: "top-link" }, kop) : kop,
+      el("span", { class: "soort" }, [nr ? `Video ${nr}` : null, v.eerste.soort, `${getal(v.weergaven)} weergaven`, `${getal(v.likes)} likes`].filter(Boolean).join(" · ")),
+      pfs.map((pf) => {
+        const p = v.per[pf];
+        return el("div", { class: "balk-rij" },
+          el("span", { class: "balk-naam" }, pfNaam(pf)),
+          el("span", { class: "balk-baan" }, p?.gemeten ? balk(pf, ((p.weergaven || 0) / max) * 100) : null),
+          el("span", { class: "balk-getal" }, p ? (p.gemeten ? getal(p.weergaven) : "nog geen cijfers") : "niet geplaatst"));
+      }));
+  };
+  return el("section", { class: "sectie" },
+    el("h2", {}, "Top video's ", el("span", { class: "tel" }, String(lijst.length))),
+    lijst.length ? el("ol", { class: "top" }, zichtbaar.map(rij)) : el("p", { class: "leeg" }, "In deze periode is niets geplaatst."),
+    lijst.length > 5 ? el("button", { class: "uitlog", type: "button", onclick: () => { statAlles = !statAlles; route(); } }, statAlles ? "Toon top 5" : `Toon alle ${lijst.length}`) : null);
+}
+
+// Welke soort video werkt het best: gemiddelde weergaven per video.
+function statSoort(st, { van, tot }) {
+  const s = {};
+  // Video's zonder cijfers (net geplaatst) tellen nog niet mee.
+  for (const v of perVideo(st.posts.filter((p) => p.gemeten && dagNL(p.geplaatst) >= van && dagNL(p.geplaatst) <= tot))) {
+    const k = v.eerste.soort || "onbekend";
+    (s[k] ||= { n: 0, w: 0 }).n++;
+    s[k].w += v.weergaven;
+  }
+  const lijst = Object.entries(s).map(([soort, x]) => ({ soort, n: x.n, gem: Math.round(x.w / x.n) })).sort((a, b) => b.gem - a.gem);
+  const max = Math.max(1, ...lijst.map((x) => x.gem));
+  return el("section", { class: "sectie" },
+    el("h2", {}, "Per soort video"),
+    lijst.length ? el("div", { class: "soorten" }, lijst.map((x) => el("div", { class: "balk-rij" },
+      el("span", { class: "balk-naam" }, x.soort),
+      el("span", { class: "balk-baan" }, balk("soortbalk", (x.gem / max) * 100)),
+      el("span", { class: "balk-getal" }, `${getal(x.gem)} gem. · ${x.n}×`)))) : el("p", { class: "leeg" }, "Nog geen video's in deze periode."),
+    el("p", { class: "uitleg" }, "Gemiddelde weergaven per video, TikTok en Instagram samen. Video's zonder cijfers tellen nog niet mee."));
+}
+
+// TikTok naast Instagram: dezelfde video's, per platform opgeteld.
+function statVergelijk(st, { van, tot }) {
+  const posts = st.posts.filter((p) => p.gemeten && dagNL(p.geplaatst) >= van && dagNL(p.geplaatst) <= tot);
+  const pfs = statPlatforms(st);
+  const som = (pf, k) => posts.filter((p) => p.platform === pf).reduce((s, p) => s + (p[k] || 0), 0);
+  const n = (pf) => posts.filter((p) => p.platform === pf).length;
+  const regels = [
+    ["Video's", (pf) => getal(n(pf))],
+    ["Weergaven", (pf) => getal(som(pf, "weergaven"))],
+    ["Gem. per video", (pf) => (n(pf) ? getal(Math.round(som(pf, "weergaven") / n(pf))) : "–")],
+    ["Likes", (pf) => getal(som(pf, "likes"))],
+    ["Reacties", (pf) => getal(som(pf, "reacties"))],
+    ["Shares", (pf) => getal(som(pf, "shares"))],
+    ["Likes per 100 weergaven", (pf) => (som(pf, "weergaven") ? (som(pf, "likes") / som(pf, "weergaven") * 100).toFixed(1).replace(".", ",") : "–")],
+  ];
+  return el("section", { class: "sectie" },
+    el("h2", {}, "TikTok vs Instagram"),
+    el("table", { class: "vergelijk" },
+      el("thead", {}, el("tr", {}, el("th", {}, ""), pfs.map((pf) => el("th", {}, platformStip(pf), pfNaam(pf))))),
+      el("tbody", {}, regels.map(([naam, f]) => el("tr", {}, el("th", { scope: "row" }, naam), pfs.map((pf) => el("td", {}, f(pf))))))));
+}
+
+async function statistiekScherm(actueel) {
+  const st = await laadStatistieken().catch(() => null);
+  if (!actueel()) return;
+  const terug = el("a", { class: "terug", href: "#/" }, "‹ Start");
+  if (!st) {
+    return toon(terug, el("h1", {}, "Statistieken"),
+      el("p", { class: "leeg" }, "Nog geen statistieken. Draai eerst supabase/statistieken.sql; daarna haalt de laptop elk uur de cijfers op."));
+  }
+  const bereik = statBereik(st);
+  const tabs = el("div", { class: "tabs", role: "group", "aria-label": "Periode" }, STAT_PERIODES.map(([d, t]) =>
+    el("button", { class: `tab${statPeriode === d ? " actief" : ""}`, type: "button", "aria-pressed": String(statPeriode === d), onclick: () => { statPeriode = d; statAlles = false; route(); } }, t)));
+  const s = st.status;
+  toon(terug,
+    el("div", { class: "stat-kop" }, el("h1", {}, "Statistieken"), tabs),
+    statTegels(st, bereik),
+    el("div", { class: "stat-raster" },
+      statLijn(st, bereik),
+      statTop(st, bereik),
+      statSoort(st, bereik),
+      statVergelijk(st, bereik)),
+    el("p", { class: "uitleg" }, s ? `Opgehaald ${datum(s.opgehaald)}. WoopSocial ververst de cijfers ongeveer één keer per dag.` : "Nog niet opgehaald."),
+    s?.fout ? el("p", { class: "fout" }, `Laatste keer ophalen lukte niet: ${s.fout}`) : null,
+    demo ? el("p", { class: "uitleg" }, "Voorbeeldweergave met verzonnen cijfers.") : null);
+}
+
+function demoStatistieken() {
+  const vandaag = dagNL();
+  const acc = [];
+  for (let i = 20; i >= 0; i--) {
+    const d = plusDagen(vandaag, -i);
+    const t = i > 8 ? 0 : [1141, 998, 532, 410, 380, 620, 300, 0, 0][8 - i] ?? 0;
+    if (i >= 3) acc.push({ platform: "tiktok", dag: d, weergaven: t, volgers: i > 8 ? 0 : 2 });
+    acc.push({ platform: "instagram", dag: d, weergaven: i > 8 ? 0 : [127, 14, 2, 0, 0, 114, 13, 40, 22][8 - i] ?? 0, volgers: i > 2 ? null : 1 });
+  }
+  const p = (id, nr, soort, dagenTerug, tt, ig) => [
+    { id: `${id}t`, post_id: id, platform: "tiktok", video_nr: nr, soort, tekst: "", geplaatst: new Date(Date.now() - dagenTerug * 864e5).toISOString(), weergaven: tt, likes: Math.round(tt / 50), reacties: 0, shares: 0, gemeten: tt == null ? null : new Date().toISOString() },
+    { id: `${id}i`, post_id: id, platform: "instagram", video_nr: nr, soort, tekst: "", geplaatst: new Date(Date.now() - dagenTerug * 864e5).toISOString(), weergaven: ig, likes: 0, reacties: 0, shares: 0, saves: 0, gemeten: ig == null ? null : new Date().toISOString() },
+  ];
+  return {
+    acc,
+    posts: [...p("a", "17", "herkenning", 2, 196, 9), ...p("b", "12", "tip", 3, 216, 114), ...p("c", "10", "weetje", 1, 216, 19), ...p("d", "08", "peiling", 0, null, null)],
+    status: { opgehaald: new Date().toISOString(), fout: null },
+  };
+}
+
 // ---------- route ----------
 // Alleen de laatste navigatie telt: een trager, ouder scherm (bijv. een video
 // die nog laadt) mag een nieuwer scherm niet meer overschrijven.
@@ -801,6 +1069,7 @@ async function route() {
   if ((m = h.match(/^#\/video\/(\d{2,3})$/))) await videoScherm(m[1], actueel);
   else if ((m = h.match(/^#\/script\/(\d+)$/))) scriptScherm(m[1]);
   else if (h === "#/aanvragen") aanvraagScherm();
+  else if (h === "#/statistieken") await statistiekScherm(actueel);
   else startScherm();
   scherm.focus({ preventScroll: true });
   window.scrollTo(0, 0);
@@ -832,7 +1101,7 @@ async function start() {
   if (!demo && !start.live) {
     start.live = true;
     const kanaal = sb.channel("studio");
-    for (const table of ["videos", "scripts", "aanvragen", "feedback", "inplanningen"]) {
+    for (const table of ["videos", "scripts", "aanvragen", "feedback", "inplanningen", "stat_status"]) {
       kanaal.on("postgres_changes", { event: "*", schema: "public", table }, verversStil);
     }
     kanaal.subscribe();

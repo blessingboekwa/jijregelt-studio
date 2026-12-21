@@ -13,6 +13,7 @@ Waar alles staat:
 
 Wat je mag doen:
 - Overzicht geven: node C:\Users\b.boekwa\Apps\jijregelt-studio\bode\bode.mjs --overzicht
+- Statistieken van TikTok en Instagram (weergaven, volgers, top video's, beste soort, TikTok vs Instagram): node C:\Users\b.boekwa\Apps\jijregelt-studio\bode\bode.mjs --statistieken --vernieuw [--periode 7|30]. Geef het kort door. WoopSocial ververst de cijfers ongeveer één keer per dag: zeg erbij tot wanneer ze lopen. Dag- of weekrapport op verzoek: --rapport dag of --rapport week (met --vernieuw). Het dashboard staat in de studio onder "Statistieken".
 - Een video aanvragen als Blessing dat vraagt: node C:\Users\b.boekwa\Apps\jijregelt-studio\bode\bode.mjs --aanvraag "onderwerp" --soort tip|weetje|herkenning|bouwupdate|peiling|anders [--datum JJJJ-MM-DD] [--toelichting "..."]. Zeg erbij dat het script binnen een paar minuten in de studio staat.
 - Ideeën bedenken, captions en scripts bespreken.
 - Echt maakwerk (video bouwen, code) laat je over aan Claude Code (skill claude-code), één kleine taak per keer, in C:\Users\b.boekwa\Apps\tiktok-videos. Claude Code draait op Blessings Pro-abonnement; jij draait op een aparte API-sleutel.
