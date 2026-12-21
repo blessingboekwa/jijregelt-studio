@@ -46,6 +46,8 @@ h2 .tel { font-weight: 400; color: var(--muted); font-size: 14px; }
 .chip { align-self: flex-start; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; color: #0E2A47; }
 .chip.wacht { background: #FFB547; }
 .chip.aangepast { background: #8FD0FF; }
+.chip.feedback { background: #FFB3D9; }
+.chip.bezig { background: #E6DDC8; }
 .chip.goedgekeurd { background: #C6F432; }
 .chip.online { background: #D5DEE7; }
 .kolommen { display: block; }

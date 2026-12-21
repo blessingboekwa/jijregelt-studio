@@ -22,18 +22,18 @@ const STATUS = {
   online: "Online",
 };
 const FEEDBACK_STATUS = {
-  nieuw: ["Verstuurd", "wacht"],
-  ontvangen: ["Ontvangen door je laptop", "aangepast"],
-  bezig: ["Claude past aan", "aangepast"],
+  nieuw: ["Verstuurd", "feedback"],
+  ontvangen: ["Ontvangen door je laptop", "feedback"],
+  bezig: ["Claude past aan", "feedback"],
   klaar: ["Aangepast", "goedgekeurd"],
   niet_gedaan: ["Niet aangepast", "online"],
 };
 const AANVRAAG_STATUS = {
   nieuw: ["Verstuurd", "wacht"],
-  ontvangen: ["Claude schrijft het script", "aangepast"],
+  ontvangen: ["Claude schrijft het script", "bezig"],
   script_klaar: ["Script wacht op jou", "script"],
   afgewezen: ["Script afgewezen", "online"],
-  goedgekeurd: ["Video wordt gemaakt", "aangepast"],
+  goedgekeurd: ["Video wordt gemaakt", "bezig"],
   gemaakt: ["Video gemaakt", "goedgekeurd"],
 };
 const SOORTEN = [
@@ -315,17 +315,20 @@ function planBlok(v, i, klaar) {
     } }, "Annuleren") : null);
 }
 
+const OPEN_FB = ["nieuw", "ontvangen", "bezig"];
+const openFeedback = (nr) => feedback.filter((f) => f.video_nr === nr && OPEN_FB.includes(f.status));
+
 function kaartVideo(v) {
   const poster = posters[v.nr];
-  const open = feedback.filter((f) => f.video_nr === v.nr && ["nieuw", "ontvangen", "bezig"].includes(f.status)).length;
+  const open = openFeedback(v.nr).length;
   return el("a", { class: "kaart", href: `#/video/${v.nr}` },
     poster ? el("img", { src: poster, alt: "" }) : el("div", { class: "geen" }),
     el("div", { class: "tekst" },
       el("span", { class: "soort" }, `Video ${v.nr}${v.versie > 1 ? ` · versie ${v.versie}` : ""} · ${duur(v.duur_s)}`),
       el("span", { class: "titel" }, v.titel),
       el("div", { class: "chips" },
-        lopend(v.nr) ? chip(`Ingepland · ${kort(lopend(v.nr).tijd)}`, "script") : chip(STATUS[v.status] || v.status, v.status),
-        open ? chip(`Feedback: ${open}`, "aangepast") : null)));
+        open ? null : lopend(v.nr) ? chip(`Ingepland · ${kort(lopend(v.nr).tijd)}`, "script") : chip(STATUS[v.status] || v.status, v.status),
+        open ? chip(openFeedback(v.nr).some((f) => f.status === "bezig") ? "Claude past aan" : `Feedback gegeven: ${open}`, "feedback") : null)));
 }
 
 function kaartScript(s) {
@@ -422,10 +425,13 @@ function meldingenBlok() {
 
 function startScherm() {
   const wachtScripts = scripts.filter((s) => s.status === "wacht");
-  const wachtVideos = videos.filter((v) => v.status === "wacht" || v.status === "aangepast");
+  // Video's met open feedback staan apart: daar is Claude mee bezig, niet jij.
+  const metFeedback = videos.filter((v) => v.status !== "online" && openFeedback(v.nr).length);
+  const zonderFb = videos.filter((v) => !metFeedback.includes(v));
+  const wachtVideos = zonderFb.filter((v) => v.status === "wacht" || v.status === "aangepast");
   const aangevraagd = aanvragen.filter((a) => ["nieuw", "ontvangen", "goedgekeurd"].includes(a.status));
-  const ingepland = videos.filter((v) => v.status === "goedgekeurd" && lopend(v.nr));
-  const goed = videos.filter((v) => v.status === "goedgekeurd" && !lopend(v.nr));
+  const ingepland = zonderFb.filter((v) => v.status === "goedgekeurd" && lopend(v.nr));
+  const goed = zonderFb.filter((v) => v.status === "goedgekeurd" && !lopend(v.nr));
   const online = videos.filter((v) => v.status === "online");
   const breed = matchMedia("(min-width: 900px)").matches;
   toon(
@@ -434,6 +440,7 @@ function startScherm() {
     el("div", { class: "kolommen" },
       el("div", {},
         sectie("Wacht op jou", [...wachtScripts.map(kaartScript), ...wachtVideos.map(kaartVideo)], "Niets te doen. Alles is bekeken."),
+        metFeedback.length ? sectie("Feedback gegeven", metFeedback.map(kaartVideo), "") : null,
         aangevraagd.length ? sectie("Aangevraagd", aangevraagd.map(kaartAanvraag), "") : null,
         ingepland.length ? sectie("Ingepland", ingepland.map(kaartVideo), "") : null),
       el("details", { class: "dicht", open: breed }, el("summary", {}, `Goedgekeurd (${goed.length})`),
@@ -821,6 +828,7 @@ function demoGegevens() {
     videos: [
       r("17", "Volwassen worden is vier tabbladen open.", "wacht", 21.4, "Volwassen worden is vier tabbladen open voor één formulier.\n#volwassenworden #18worden"),
       r("13", "POV: je moet zelf de huisarts bellen.", "aangepast", 19.2, "", 2),
+      r("12", "Je OV stopzetten na je studie.", "wacht", 18.0),
       r("08", "Zorgtoeslag over 2025? Je kunt hem nog aanvragen.", "goedgekeurd", 25.3, "Zorgtoeslag over 2025? Je kunt hem nog aanvragen.\nDat kan tot en met 31 december. Het gaat niet vanzelf."),
       r("02", "Je eerste brief van de Belastingdienst", "online", 22.0),
     ],
@@ -831,7 +839,9 @@ function demoGegevens() {
       controledatum: "2026-12-18", tekens: 412, duur_s: 24.5, gemaakt: new Date(nu - 36e5).toISOString(),
     }],
     aanvragen: [{ id: 2, onderwerp: "Je eerste huurcontract", soort: "herkenning", status: "script_klaar", postdatum: "2026-12-28", gemaakt: new Date(nu - 72e5).toISOString() },
+      { id: 5, onderwerp: "Briefje legt uit", soort: "tip", status: "goedgekeurd", postdatum: null, gemaakt: new Date(nu - 3e5).toISOString() },
       { id: 3, onderwerp: "Toeslagen terugbetalen", soort: "weetje", status: "ontvangen", postdatum: null, gemaakt: new Date(nu - 6e5).toISOString() }],
-    feedback: [{ id: 4, video_nr: "13", versie: 1, over: "video", tijdstip_s: 7.2, tekst: "Kalenderblad komt te laat.", status: "klaar", antwoord: "Het kalenderblad staat nu meteen in beeld (versie 2).", gemaakt: new Date(nu - 864e5).toISOString() }],
+    feedback: [{ id: 4, video_nr: "13", versie: 1, over: "video", tijdstip_s: 7.2, tekst: "Kalenderblad komt te laat.", status: "klaar", antwoord: "Het kalenderblad staat nu meteen in beeld (versie 2).", gemaakt: new Date(nu - 864e5).toISOString() },
+      { id: 6, video_nr: "12", versie: 1, over: "video", tijdstip_s: 3.1, tekst: "Tekst te klein.", status: "bezig", antwoord: null, gemaakt: new Date(nu - 6e4).toISOString() }],
   };
 }

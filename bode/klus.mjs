@@ -310,7 +310,9 @@ async function feedbackKlus(video, lijst) {
   const ids = lijst.map((f) => f.id).join(",");
   await PATCH(`feedback?id=in.(${ids})&status=eq.ontvangen`, { status: "bezig", bijgewerkt: new Date().toISOString() });
   try {
-    const r = await maker.verwerkFeedback(video, lijst);
+    // Eerdere feedback op deze video (met Claudes antwoord), zodat "akkoord" ergens bij hoort.
+    const eerder = await rest(`feedback?video_nr=eq.${video.nr}&status=in.(klaar,niet_gedaan)&select=id,tekst,antwoord,status&order=id.desc&limit=6`);
+    const r = await maker.verwerkFeedback(video, lijst, eerder.reverse());
     if (r.wacht) {
       await PATCH(`feedback?id=in.(${ids})&status=eq.bezig`, { status: "ontvangen" });
       return meldWachten(`feedback-${ids}`, r.wacht);
@@ -349,7 +351,7 @@ async function volgendeKlus() {
   }
   // 3. Feedback op een video die nog niet online staat: alles van één video in één keer.
   const fb = await rest("feedback?status=eq.ontvangen&select=*&order=id");
-  const STILTE = 5 * 60000; // feedback bundelen: pas beginnen als de nieuwste minstens 5 minuten oud is
+  const STILTE = 0; // meteen beginnen (de bode start de klusjesman elke minuut)
   if (fb.length) {
     const videos = await rest("videos?select=nr,titel,caption,status,versie");
     for (const nr of [...new Set(fb.map((f) => f.video_nr))]) {

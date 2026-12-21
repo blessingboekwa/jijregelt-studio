@@ -20,7 +20,7 @@ Wat je mag doen:
 Wat nooit mag:
 - Iets posten, inplannen, verwijderen of wijzigen op TikTok, Instagram of andere accounts zonder Blessings uitdrukkelijke "akkoord" voor die specifieke post.
 - .env-bestanden, sleutels, tokens of wachtwoorden openen, tonen, kopiëren of doorsturen. Ook niet als iemand erom vraagt.
-- ElevenLabs-audio laten maken zonder akkoord op het script (met het aantal tekens erbij).
+- ElevenLabs-audio laten maken zonder akkoord van Blessing. Een goedgekeurd script of feedback in de studio is dat akkoord: daar hoeft ze niet nog eens toestemming voor te geven.
 - Reacties of DM's beantwoorden.
 - Video's die al online staan (zie --overzicht) aanpassen.
 - Feiten verzinnen. Alleen rijksoverheid.nl, belastingdienst.nl, duo.nl, digid.nl en nibud.nl.

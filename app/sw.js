@@ -1,7 +1,7 @@
 // Service worker: toont meldingen van de bode en bewaart alleen de app zelf (HTML, CSS, JS, lettertypen,
 // iconen), zodat de studio snel opent. Video's, stills en gegevens van
 // Supabase gaan altijd rechtstreeks en worden nooit bewaard.
-const VERSIE = "studio-v4";
+const VERSIE = "studio-v5";
 const SCHIL = [
   "./", "index.html", "app.css", "app.js", "config.js", "manifest.webmanifest",
   "vendor/supabase-2.120.1.js", "fonts/SpaceGrotesk-Regular.woff2", "fonts/SpaceGrotesk-Bold.woff2",

@@ -8,10 +8,11 @@
 //   in het sjabloon past, en feedback vertalen naar een aanpassing. Hij mag dan
 //   alleen schrijven in de map van díe ene video en geen opdrachten uitvoeren.
 //
-// Credits: alleen na goedkeuring van het script in de studio, nooit meer tekens
-// dan goedgekeurd (+10%), nooit --force. Feedback maakt nooit nieuwe audio.
+// Credits: een goedgekeurd script (ook met Blessings aangepaste tekst) en
+// feedback gelden als akkoord. Bij feedback mag Claude voice.json aanpassen;
+// deze code maakt daarna alleen de fragmenten die echt veranderd zijn.
 import { execFile } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const VAST_SLOT_BRON = "02"; // oproep en volg worden hieruit gekopieerd, nooit opnieuw gemaakt
@@ -148,6 +149,30 @@ export const Video${nr} = (props: VideoProps) => <Sjabloon {...props} spec={spec
   // Claude mag alleen in deze ene map schrijven, en niets uitvoeren.
   // Edit-regels gelden voor alle schrijftools. voice.json is altijd verboden: andere tekst kost credits.
   const schrijfRechten = (map) => ({ mag: [`Edit(./src/videos/${map}/**)`], magNiet: [`Edit(./src/videos/${map}/voice.json)`] });
+  // Bij feedback mag voice.json wel: haar feedback is het akkoord. De code maakt daarna de stem.
+  const feedbackRechten = (map) => ({ mag: [`Edit(./src/videos/${map}/**)`], magNiet: [] });
+
+  // Stem opnieuw maken na een wijziging in voice.json (of bij opnieuw inspreken). Geeft het aantal tekens.
+  async function maakStem(map, nr, opnieuw = []) {
+    const audioMap = join(VIDEOS, "public", "audio", nr);
+    const voice = JSON.parse(readFileSync(join(VIDEOS, "src", "videos", map, "voice.json"), "utf8"));
+    const ids = new Set(voice.scenes.map((x) => x.id));
+    for (const id of opnieuw) {
+      if (!/^scene-[\w-]+$/.test(id) || !ids.has(id)) continue; // oproep en volg nooit opnieuw
+      for (const ext of ["mp3", "json"]) rmSync(join(audioMap, `${id}.${ext}`), { force: true });
+    }
+    const proef = await draai(process.execPath, ["--env-file-if-exists=.env", "scripts/audio.mjs", map, "--dry-run"]);
+    const m = proef.match(/(\d+) bestand\(en\), (\d+) tekens/);
+    if (!m) throw new Error("Kon het aantal tekens niet lezen uit de proefrun.");
+    const [bestanden, tekens] = [Number(m[1]), Number(m[2])];
+    if (tekens > 2000) throw new Error(`De nieuwe stem zou ${tekens} tekens kosten; dat is meer dan een hele video. Er is niets gemaakt.`);
+    if (bestanden > 0) {
+      log(`Nieuwe stem voor video ${nr}: ${bestanden} fragmenten, ${tekens} tekens.`);
+      await draai(process.execPath, ["--env-file-if-exists=.env", "scripts/audio.mjs", map], { minuten: 10 });
+    }
+    await draai(PYTHON, ["scripts/trim-stilte.py", nr]);
+    return bestanden > 0 ? tekens : 0;
+  }
 
   // ---------- B1: script -> video ----------
   async function maakVideo(s, aanvraag) {
@@ -165,10 +190,8 @@ export const Video${nr} = (props: VideoProps) => <Sjabloon {...props} spec={spec
       const scenes = leesAanpassing(s.aangepaste_tekst, script.scenes);
       const tekens = scenes.reduce((n, sc) => n + sc.stem.length, 0);
       if (/\d/.test(scenes.map((x) => x.stem).join(" "))) throw new Error("Je aangepaste tekst heeft cijfers in de stem. Schrijf getallen voluit (achttien, één januari).");
+      // Goedkeuren met aangepaste tekst is het akkoord: geen extra ronde.
       script = { ...script, scenes, tekens };
-      if (tekens > Math.max(Math.ceil(s.tekens * 1.1), s.tekens + 10)) {
-        return { opnieuwGoedkeuren: { script, tekens } };
-      }
     }
 
     log(`Video ${nr} maken uit script ${s.id} (${map}).`);
@@ -200,8 +223,9 @@ export const Video${nr} = (props: VideoProps) => <Sjabloon {...props} spec={spec
     const m = proef.match(/(\d+) bestand\(en\), (\d+) tekens/);
     if (!m) throw new Error("Kon het aantal tekens niet lezen uit de proefrun.");
     const [bestanden, tekens] = [Number(m[1]), Number(m[2])];
-    const grens = Math.max(Math.ceil((script.tekens || s.tekens) * 1.1), (script.tekens || s.tekens) + 10);
-    if (tekens > grens) throw new Error(`De stem kost ${tekens} tekens, meer dan goedgekeurd (${s.tekens}). Er is niets gemaakt.`);
+    // Veiligheidsgrens tegen een fout in de code (niet tegen Blessings eigen tekst).
+    const grens = Math.max(Math.ceil((script.tekens || s.tekens) * 1.5), (script.tekens || s.tekens) + 100);
+    if (tekens > grens) throw new Error(`De stem zou ${tekens} tekens kosten, veel meer dan het script (${script.tekens || s.tekens}). Er is niets gemaakt.`);
     if (bestanden > 0) {
       log(`Stem maken: ${bestanden} fragmenten, ${tekens} tekens.`);
       await draai(process.execPath, ["--env-file-if-exists=.env", "scripts/audio.mjs", map], { minuten: 10 });
@@ -252,13 +276,15 @@ Antwoord aan het eind met één korte zin over wat je gebouwd hebt.`;
   }
 
   // ---------- B2: feedback -> nieuwe versie ----------
-  async function verwerkFeedback(video, lijst) {
+  async function verwerkFeedback(video, lijst, eerder = []) {
     const nr = video.nr;
     const map = readdirSync(join(VIDEOS, "src", "videos")).find((d) => d.startsWith(`${nr}-`));
     if (!map) throw new Error(`Map van video ${nr} niet gevonden.`);
-    const eigen = [`src/videos/${map}/`];
+    const eigen = [`src/videos/${map}/`, `public/audio/${nr}/`];
     const anders = await vrijeWerkmap(eigen);
     if (anders.length) return { wacht: `Er staan wijzigingen in het videoproject die nog niet zijn opgeslagen (${anders.slice(0, 3).join(", ")}). Ik wacht tot dat klaar is.` };
+    const voicePad = join(VIDEOS, "src", "videos", map, "voice.json");
+    const voiceVoor = readFileSync(voicePad, "utf8");
     log(`Feedback op video ${nr} verwerken (${lijst.map((f) => f.id).join(", ")}).`);
     if (droog) return { klaar: false };
 
@@ -276,35 +302,59 @@ Antwoord aan het eind met één korte zin over wat je gebouwd hebt.`;
     }
 
     const sjabloon = existsSync(join(VIDEOS, "src", "videos", map, "video.json"));
-    const antwoord = await claude(`Je verwerkt feedback van Blessing op video ${nr} van Jij regelt 't. Je werkt zonder dat iemand meekijkt: vraag niets.
+    const antwoord = await claude(`Je verwerkt feedback van Blessing op video ${nr} van Jij regelt 't. Je werkt zonder dat iemand meekijkt: vraag niets, voer uit.
 
-Lees eerst: CLAUDE.md, de skills jrt-video en jij-regelt-t-merk${sjabloon ? ", src/shared/Sjabloon.tsx (deze video is een sjabloonvideo: pas src/videos/" + map + "/video.json aan)" : ", en src/videos/" + map + "/Video" + nr + ".tsx"}.
+BELANGRIJK, dit gaat voor op CLAUDE.md en de skills:
+- Haar feedback IS het akkoord, ook voor credits. Vraag nooit om toestemming en zeg niet dat je iets niet mag.
+- Je mag src/videos/${map}/voice.json aanpassen: zinnen weghalen, veranderen, toevoegen, of de hele tekst vervangen. Draai zelf geen audio; de code maakt na jou de stem voor elk fragment waarvan de tekst veranderd is.
+- Wordt een woord verkeerd uitgesproken, schrijf het dan in voice.json zoals het moet klinken (bijv. "koode", "tweeduizend vijfentwintig"); de tekst in beeld (video.json of tsx) mag dan gewoon blijven staan.
+- Moet een fragment met dezelfde tekst opnieuw ingesproken worden, zet dan de id in "opnieuw_inspreken".
+- Haal je een scène uit voice.json, haal hem dan ook uit het beeld.
+- Getallen in de stem altijd voluit schrijven.
+- Wil ze iets weg wat volgens de huisregels moet blijven (bron in beeld, oproep, eindkaart), dan gaat haar wens voor bij deze video.
+- Is de feedback niet helemaal duidelijk, kies dan de meest logische uitleg en voer die uit.
+- Vraagt ze een compleet nieuwe video, schrijf dan een nieuw script in voice.json en het beeld, over hetzelfde onderwerp, met de merkregels. Verzin geen feiten: gebruik alleen wat al in de video of caption staat.
+- Lint, stills en renderen doet de code na jou. Noem dat niet.
+
+Lees eerst: CLAUDE.md, de skills jrt-video en jij-regelt-t-merk${sjabloon ? ", src/shared/Sjabloon.tsx (deze video is een sjabloonvideo: pas src/videos/" + map + "/video.json aan)" : ", en src/videos/" + map + "/Video" + nr + ".tsx"}, en src/videos/${map}/voice.json.
 Bekijk de stills (Read) om te zien wat ze zag:
 ${stills.join("\n") || "- geen stills"}
-
-De feedback (tijdstip in seconden):
+${eerder.length ? `
+Eerdere feedback op deze video en wat jij toen antwoordde. Zegt ze nu "akkoord", "ja" of "doe het", dan gaat dat over je voorstel hieronder: voer dat uit.
+${eerder.map((f) => `- id ${f.id} (${f.status === "klaar" ? "gedaan" : "niet gedaan"}): "${f.tekst}"\n  jouw antwoord: ${(f.antwoord || "").slice(0, 700)}`).join("\n")}
+` : ""}
+De nieuwe feedback (tijdstip in seconden):
 ${lijst.map((f) => `- id ${f.id}, over ${f.over}${f.tijdstip_s != null ? ` bij ${f.tijdstip_s} s` : ""}: ${f.tekst}`).join("\n")}
 
 Huidige caption:
 ${video.caption || "(leeg)"}
 
-Regels:
+Verder:
 - Schrijf alleen in src/videos/${map}/. Geen gedeelde onderdelen, geen andere video's.
-- Verander voice.json NIET: nieuwe audio kost credits en mag alleen na Blessings akkoord. Vraagt feedback om andere gesproken tekst, voer het dan niet uit en zeg in het antwoord hoeveel tekens de nieuwe tekst ongeveer zou kosten.
-- Tekst in beeld moet woord voor woord bij de stem blijven passen.
+- Tekst in beeld moet bij de stem blijven passen.
 - Houd je aan de vaste regels (veilige zones, hook op frame 0, Briefje linksonder, niets over elkaar).
-- Is feedback onduidelijk of niet uit te voeren, doe dan niets met dat punt en leg kort uit waarom.
+- Kan iets echt niet (bijv. een bestand dat niet bestaat, zoals muziek), zet dan gedaan op false en zeg in één zin wat ze moet aanleveren.
 
-Antwoord met ALLEEN dit JSON-object:
+Antwoord met ALLEEN dit JSON-object. "antwoord" is hooguit twee korte zinnen, je-vorm, Nederlands: wat je gedaan hebt. Geen uitleg over regels of credits.
 {
-  "feedback": [ { "id": 0, "gedaan": true, "antwoord": "korte uitleg voor Blessing, in het Nederlands, je-vorm" } ],
+  "feedback": [ { "id": 0, "gedaan": true, "antwoord": "..." } ],
+  "opnieuw_inspreken": [],
   "caption": "nieuwe caption als feedback daarom vroeg, anders leeg"
-}`, { schrijven: schrijfRechten(map), minuten: 30, json: true });
+}`, { schrijven: feedbackRechten(map), minuten: 30, json: true });
 
     const uitkomst = typeof antwoord === "string" ? JSON.parse(antwoord.slice(antwoord.indexOf("{"), antwoord.lastIndexOf("}") + 1)) : antwoord;
     const gedaan = (uitkomst.feedback || []).filter((f) => f.gedaan);
     if (uitkomst.caption && uitkomst.caption.trim()) zetCaption(nr, uitkomst.caption);
-    if (gedaan.length) {
+    // Stem: alleen als Claude voice.json veranderde of een fragment opnieuw wil.
+    const opnieuw = Array.isArray(uitkomst.opnieuw_inspreken) ? uitkomst.opnieuw_inspreken.map(String) : [];
+    const stemVeranderd = readFileSync(voicePad, "utf8") !== voiceVoor;
+    let tekens = 0;
+    if (stemVeranderd || opnieuw.length) {
+      tekens = await maakStem(map, nr, opnieuw);
+      if (tekens && gedaan[0]) gedaan[0].antwoord = `${gedaan[0].antwoord} Nieuwe stem: ${tekens} tekens.`.trim();
+    }
+    const nieuw = gedaan.length || stemVeranderd || tekens > 0;
+    if (nieuw) {
       await lint(map, 1, (fout) => claude(`De code in src/videos/${map}/ geeft deze fouten bij npm run lint. Herstel ze, alleen in die map. Antwoord daarna met "klaar".\n\n${fout}`, { schrijven: schrijfRechten(map), minuten: 15 }));
       // Controleronde: nieuwe stills op dezelfde momenten (plus frame 0), Claude kijkt één keer.
       const na = [];
@@ -330,7 +380,7 @@ Maak haar feedback daarbij NIET ongedaan: wat zij vroeg (groter, lager, andere s
     }
     await draai(PYTHON, ["scripts/overzicht.py"]);
     if (process.env.KLUS_TEST) log("(test) geen commit");
-    else if (gedaan.length) await commit(`fix: video ${nr} aangepast op feedback\n\nFeedback ${gedaan.map((f) => f.id).join(", ")} uit de studio.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, eigen);
+    else if (nieuw) await commit(`fix: video ${nr} aangepast op feedback\n\nFeedback ${gedaan.map((f) => f.id).join(", ")} uit de studio.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, eigen);
     return { klaar: true, uitkomst };
   }
 
