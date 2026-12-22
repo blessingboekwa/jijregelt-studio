@@ -1034,7 +1034,7 @@ async function statistiekScherm(actueel) {
       statVergelijk(st, bereik)),
     el("p", { class: "uitleg" }, !s ? "Nog niet opgehaald."
       : st.posts.some((p) => p.gemeten && Date.now() - Date.parse(p.gemeten) < 36e5)
-        ? `Live: cijfers per video en volgers bijgewerkt ${datum(s.opgehaald)} (elk kwartier). Weergaven per dag komen van WoopSocial, één keer per dag.`
+        ? `Live, bijgewerkt ${datum(s.opgehaald)}: de nieuwste video's elk kwartier, volgers elk uur, oudere video's twee keer per dag. Weergaven per dag komen van WoopSocial; de laatste dagen, die daar nog missen, zijn opgeteld uit de losse video's.`
         : `Opgehaald ${datum(s.opgehaald)}. WoopSocial ververst de cijfers ongeveer één keer per dag.`),
     s?.fout ? el("p", { class: "fout" }, `Laatste keer ophalen lukte niet: ${s.fout}`) : null,
     demo ? el("p", { class: "uitleg" }, "Voorbeeldweergave met verzonnen cijfers.") : null);
