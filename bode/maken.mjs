@@ -57,6 +57,19 @@ export function maakMaker({ VIDEOS, WERK, rest, log, meld, claude, droog }) {
       .filter((pad) => !eigen.some((e) => pad === e || pad.startsWith(e.endsWith("/") ? e : `${e}/`)));
     return anders;
   }
+  // Half werk van een ANDERE video (bijv. een render die mislukte toen de laptop sliep)
+  // mag niet alle volgende klussen blokkeren: als wip opslaan, dan gaat de betaalde stem
+  // niet verloren en kan de klus door. Alleen als het uitsluitend om videomappen gaat;
+  // andere wijzigingen (Blessing of een sessie werkt in het project) blijven wachten.
+  const VIDEO_PAD = /^(src\/videos\/(\d{2,3})-[^/]+\/|public\/audio\/(\d{2,3})\/)/;
+  async function bewaarHalfWerk(anders) {
+    if (!anders.length || !anders.every((pad) => VIDEO_PAD.test(pad))) return anders;
+    const nrs = [...new Set(anders.map((pad) => { const m = pad.match(VIDEO_PAD); return m[2] || m[3]; }))];
+    log(`Half werk van video ${nrs.join(", ")} gevonden; als wip opgeslagen zodat de klus door kan.`);
+    if (droog || process.env.KLUS_TEST) return [];
+    await commit(`wip: half werk van video ${nrs.join(", ")} bewaard\n\nEen eerdere klus stopte halverwege (bijv. renderen mislukt). Bewaard zodat de stem niet verloren gaat.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, anders);
+    return [];
+  }
   async function commit(bericht, paden) {
     await draai(GIT, ["add", "--", ...paden]);
     const staged = await draai(GIT, ["diff", "--cached", "--name-only", "--", ...paden]);
@@ -176,7 +189,7 @@ export const Video${nr} = (props: VideoProps) => <Sjabloon {...props} spec={spec
     const map = script.map;
     if (!MAP_PATROON.test(map || "") || map.slice(0, 2) !== nr) throw new Error(`Ongeldige mapnaam in het script: ${map}`);
     const eigen = [`src/videos/${map}/`, `public/audio/${nr}/`, "src/Root.tsx"];
-    const anders = await vrijeWerkmap(eigen);
+    const anders = await bewaarHalfWerk(await vrijeWerkmap(eigen));
     if (anders.length) return { wacht: `Er staan wijzigingen in het videoproject die nog niet zijn opgeslagen (${anders.slice(0, 3).join(", ")}). Ik wacht tot dat klaar is.` };
 
     // Aangepaste tekst van Blessing: terugvertalen en opnieuw tellen.
@@ -271,7 +284,7 @@ Antwoord aan het eind met één korte zin over wat je gebouwd hebt.`;
     const map = readdirSync(join(VIDEOS, "src", "videos")).find((d) => d.startsWith(`${nr}-`));
     if (!map) throw new Error(`Map van video ${nr} niet gevonden.`);
     const eigen = [`src/videos/${map}/`, `public/audio/${nr}/`, "uitspraak.json"];
-    const anders = await vrijeWerkmap(eigen);
+    const anders = await bewaarHalfWerk(await vrijeWerkmap(eigen));
     if (anders.length) return { wacht: `Er staan wijzigingen in het videoproject die nog niet zijn opgeslagen (${anders.slice(0, 3).join(", ")}). Ik wacht tot dat klaar is.` };
     const voicePad = join(VIDEOS, "src", "videos", map, "voice.json");
     const voiceVoor = readFileSync(voicePad, "utf8");

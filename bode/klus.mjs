@@ -356,6 +356,13 @@ async function feedbackKlusZoeken(alleenVoorrang) {
 }
 
 async function volgendeKlus() {
+  // We hebben het slot, dus er draait geen andere klus: feedback die nog op "bezig" staat
+  // is blijven hangen (bijv. internet weg toen hij mislukte). Terug in de rij.
+  const hangt = await rest("feedback?status=eq.bezig&select=id");
+  if (hangt.length && !droog) {
+    await PATCH(`feedback?id=in.(${hangt.map((f) => f.id).join(",")})&status=eq.bezig`, { status: "ontvangen", bijgewerkt: new Date().toISOString() });
+    log(`Feedback ${hangt.map((f) => f.id).join(", ")} bleef op "bezig" hangen; terug in de rij gezet.`);
+  }
   // 0. Feedback op een video met voorrang gaat voor alles.
   const snel = await feedbackKlusZoeken(true);
   if (snel) return snel;
