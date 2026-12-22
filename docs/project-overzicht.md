@@ -18,7 +18,7 @@ Werkwijze: Blessing vraagt een video aan, Claude schrijft een script, Blessing k
 | Klusjesman | `bode/klus.mjs` + `bode/maken.mjs` | Maakt scripts en video's en verwerkt feedback. Één klus tegelijk (`klus.lock`). Hermes en de bode starten hem. |
 | Posten | `bode/posten.mjs` | Zet ingeplande video's in WoopSocial, dat ze op TikTok/Instagram plaatst. |
 | Videoproject | `C:\Users\b.boekwa\Apps\tiktok-videos` (Remotion) | Hier staan de video's, stemmen (ElevenLabs) en renders. Eigen CLAUDE.md. |
-| Live cijfers | `bode/live.mjs` | Elk kwartier cijfers per video en volgers via Composio (TikTok, Instagram), als `COMPOSIO_API_KEY` in `bode/.env` staat. |
+| Live cijfers | `bode/live.mjs` | Via Composio (TikTok, Instagram), als `COMPOSIO_API_KEY` in `bode/.env` staat: elk kwartier de nieuwste video's, elk uur de volgers, twee keer per dag alle video's. Tests: `bode/statistieken.test.mjs`. |
 | Statistieken | `bode/statistieken.mjs` | Haalt elk uur de cijfers van TikTok en Instagram op bij WoopSocial (alleen lezen). Scherm "Statistieken" in de app; `--statistieken` en `--rapport dag|week` voor Hermes. SQL: `supabase/statistieken.sql`. |
 | Hermes | `hermes/` | Assistent van Blessing die de klusjesman start en overzichten geeft. |
 

@@ -113,7 +113,7 @@ Staan er niet-opgeslagen wijzigingen in het videoproject, dan wacht de klus (mel
 
 ## Statistieken (TikTok en Instagram)
 
-De bode haalt elk uur de cijfers op bij WoopSocial (alleen lezen) en zet ze in Supabase. In de studio staan ze onder **Statistieken**: weergaven en volgers per platform, weergaven per dag, top video's, per soort video en TikTok naast Instagram. WoopSocial ververst de cijfers ongeveer één keer per dag; de TikTok-accountcijfers lopen soms een paar dagen achter.
+De bode haalt elk uur de cijfers op bij WoopSocial (alleen lezen) en zet ze in Supabase. In de studio staan ze onder **Statistieken**: weergaven en volgers per platform, weergaven per dag, top video's, per soort video en TikTok naast Instagram. WoopSocial ververst de cijfers ongeveer één keer per dag; de weergaven per dag van TikTok lopen daar soms vijf dagen achter. De dagen die nog missen, telt de bode op uit de losse video's (`vulDagenAan` in `bode/statistieken.mjs`). Heeft WoopSocial de dag later wel, dan komt dat cijfer ervoor in de plaats.
 
 1. **Database (jij):** plak `supabase/statistieken.sql` in de SQL Editor en klik Run.
 2. **Bode herstarten (Claude):** de lopende bode kent de nieuwe code pas na een herstart (of na opnieuw inloggen op de laptop).
@@ -129,7 +129,7 @@ De soort van een video komt uit het script in de studio of, voor oudere video's,
 
 ### Live cijfers (Composio)
 
-Met een Composio-sleutel haalt de bode elk kwartier de cijfers per video en het aantal volgers rechtstreeks bij TikTok en Instagram op (`bode/live.mjs`, alleen lezen). WoopSocial blijft de bron voor weergaven per dag; de dagelijkse WoopSocial-ronde overschrijft nooit een verser live cijfer.
+Met een Composio-sleutel haalt de bode de cijfers per video en het aantal volgers rechtstreeks bij TikTok en Instagram op (`bode/live.mjs`, alleen lezen): elk kwartier de nieuwste video's (10 van TikTok, 20 van Instagram), elk uur de volgers en twee keer per dag alle video's. Dat is bewust zuinig: gratis mogen er 10.000 verzoeken per maand. Composio kort een lang antwoord in (bij TikTok vanaf 14 video's); daarom gaat het in kleine pagina's. WoopSocial blijft de bron voor weergaven per dag; de dagelijkse WoopSocial-ronde overschrijft nooit een verser live cijfer.
 
 1. TikTok en Instagram zijn gekoppeld in Composio (gedaan op 21-12-2026).
 2. **Sleutel (jij, gedaan op 22-12-2026):** de Composio **Connect**-sleutel (begint met `ck_`) van het account waarin TikTok en Instagram gekoppeld zijn. Die staat als `COMPOSIO_API_KEY` in `bode/.env` (ingevoerd met de skill "sleutel-veilig-invoeren", nooit in de chat). De bode praat ermee met `https://connect.composio.dev/mcp`; een projectsleutel (`ak_`) werkt hier niet.

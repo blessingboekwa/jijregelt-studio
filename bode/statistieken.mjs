@@ -6,11 +6,13 @@
 // - dagrapport()    video's die gisteren online kwamen, met hun eerste cijfers (--rapport dag)
 // - weekrapport()   samenvatting van de afgelopen 7 dagen (--rapport week)
 //
-// WoopSocial verzamelt de cijfers ongeveer één keer per dag. Vaker ophalen maakt
-// ze niet verser; de rapporten zeggen daarom altijd tot wanneer de cijfers lopen.
+// WoopSocial verzamelt de cijfers ongeveer één keer per dag. De weergaven per dag lopen
+// daar een paar dagen achter (bij TikTok soms vijf). De dagen die nog missen, vult
+// vulDagenAan() met wat de losse video's er die dag bij kregen.
 
 import { existsSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
+import { EIGEN_ID, postSleutel } from "./live.mjs";
 
 const WOOP = "https://api.woopsocial.com/v1";
 const NAAM = { tiktok: "TikTok", instagram: "Instagram", youtube: "YouTube" };
@@ -48,6 +50,22 @@ function soortenUitMappen(out) {
     if (m) r[m[1]] = (MAP_SOORT.find(([re]) => re.test(m[2])) || [null, "anders"])[1];
   }
   return r;
+}
+// Weergaven per dag uit de losse video's, voor de dagen na `na` tot en met `tot`. Elke video telt met
+// wat er sinds de vorige meting bij kwam. De eerste meting telt op de dag van plaatsen; is die dag al
+// bekend (op of voor `na`), dan is het alleen de beginstand.
+export function groeiPerDag(posts, metingen, na, tot) {
+  const dagen = {};
+  for (let d = plusDagen(na, 1); d <= tot; d = plusDagen(d, 1)) dagen[d] = 0;
+  for (const p of posts) {
+    let vorige = null;
+    for (const m of metingen.filter((x) => x.id === p.id && x.weergaven != null).sort((a, b) => (a.dag < b.dag ? -1 : 1))) {
+      const dag = vorige === null ? dagNL(p.geplaatst) : m.dag;
+      if (dag in dagen) dagen[dag] += Math.max(0, m.weergaven - (vorige ?? 0));
+      vorige = Math.max(vorige ?? 0, m.weergaven);
+    }
+  }
+  return dagen;
 }
 const meervoud = (n, een, meer) => `${getal(n)} ${n === 1 ? een : meer}`;
 
@@ -99,12 +117,18 @@ export function maakStatistieken({ cfg, rest, log, droog }) {
     const videoVanCaption = Object.fromEntries(vids.filter((v) => eersteRegel(v.caption)).map((v) => [eersteRegel(v.caption), v.nr]));
     const soortVanVideo = { ...(cfg.out ? soortenUitMappen(cfg.out) : {}), ...Object.fromEntries(scr.map((s) => [s.nr, s.soort])) };
 
+    // Live (live.mjs) kent een nieuwe post soms eerder dan WoopSocial en heeft hem dan al toegevoegd met
+    // een eigen id. Zelfde link is zelfde post: die rij gebruiken, anders telt de video dubbel.
+    const inDb = (await rest("stat_posts?select=id,url,gemeten,weergaven,likes,reacties,shares,saves").catch(() => [])) || [];
+    const nuInDb = Object.fromEntries(inDb.map((r) => [r.id, r]));
+    const liveRij = Object.fromEntries(inDb.filter((r) => EIGEN_ID.test(r.id)).map((r) => [postSleutel(r.url), r.id]).filter(([k]) => k));
+
     const nu = new Date().toISOString();
     const postRijen = posts.map((p) => {
       const nr = videoVanPost[p.postId] || videoVanCaption[eersteRegel(p.text)] || null;
       const m = p.metrics || {};
       return {
-        id: p.socialAccountPostId, post_id: p.postId, platform: platformVan(p.platform),
+        id: nuInDb[p.socialAccountPostId] ? p.socialAccountPostId : liveRij[postSleutel(p.externalPostUrl)] || p.socialAccountPostId, post_id: p.postId, platform: platformVan(p.platform),
         video_nr: nr, soort: (nr && soortVanVideo[nr]) || null,
         tekst: String(p.text || "").slice(0, 2200), url: p.externalPostUrl || null,
         geplaatst: p.deliveryCompletedAt,
@@ -113,7 +137,6 @@ export function maakStatistieken({ cfg, rest, log, droog }) {
       };
     }).filter((r) => r.geplaatst);
     // Live cijfers (Composio, live.mjs) zijn vaak verser dan die van WoopSocial: niet overschrijven.
-    const nuInDb = Object.fromEntries(((await rest("stat_posts?select=id,gemeten,weergaven,likes,reacties,shares,saves").catch(() => [])) || []).map((r) => [r.id, r]));
     const live = new Set();
     for (const r of postRijen) {
       const db = nuInDb[r.id];
@@ -133,9 +156,62 @@ export function maakStatistieken({ cfg, rest, log, droog }) {
     await upsert("stat_accounts", accountRijen);
     await upsert("stat_posts", postRijen);
     await upsert("stat_posts_dag", dagRijen);
+    await voegDubbeleSamen();
+    await vulDagenAan();
     await upsert("stat_status", [{ id: 1, opgehaald: nu, fout: null }]);
     log(`${droog ? "(droog) " : ""}Statistieken opgehaald: ${accounts.length} accounts, ${accountRijen.length} dagen, ${postRijen.length} posts (${postRijen.filter((r) => r.video_nr).length} gekoppeld aan een video).`);
     return { accounts: accounts.length, dagen: accountRijen.length, posts: postRijen.length };
+  }
+
+  // Staat een post er toch dubbel in (zelfde link), dan gaan de cijfers samen in de rij van WoopSocial.
+  // Alleen rijen die live.mjs zelf had toegevoegd, verdwijnen.
+  async function voegDubbeleSamen() {
+    if (droog) return;
+    const groepen = {};
+    for (const r of (await rest("stat_posts?select=*")) || []) if (postSleutel(r.url)) (groepen[postSleutel(r.url)] ||= []).push(r);
+    for (const groep of Object.values(groepen)) {
+      const blijft = groep.find((r) => !EIGEN_ID.test(r.id));
+      for (const weg of blijft ? groep.filter((r) => EIGEN_ID.test(r.id)) : []) {
+        if (weg.gemeten && (!blijft.gemeten || weg.gemeten > blijft.gemeten)) {
+          for (const k of [...TELLERS, "gemeten"]) blijft[k] = weg[k];
+          await rest(`stat_posts?id=eq.${encodeURIComponent(blijft.id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.fromEntries([...TELLERS, "gemeten"].map((k) => [k, weg[k]]))) });
+        }
+        const dagen = {};
+        for (const r of (await rest(`stat_posts_dag?select=*&id=in.(${blijft.id},${weg.id})`)) || []) {
+          const d = (dagen[r.dag] ||= { id: blijft.id, dag: r.dag });
+          for (const k of TELLERS) d[k] = d[k] == null ? r[k] : Math.max(d[k], r[k] ?? 0);
+        }
+        await upsert("stat_posts_dag", Object.values(dagen));
+        await rest(`stat_posts?id=eq.${encodeURIComponent(weg.id)}`, { method: "DELETE" });
+        log(`Dubbele post samengevoegd: ${blijft.platform} video ${blijft.video_nr || "?"}.`);
+      }
+    }
+  }
+
+  // Alle rijen van een tabel, ook boven de 1000 die Supabase per keer geeft.
+  async function alleRijen(pad) {
+    const uit = [];
+    for (let van = 0; ; van += 1000) {
+      const deel = (await rest(`${pad}&limit=1000&offset=${van}`)) || [];
+      uit.push(...deel);
+      if (deel.length < 1000) return uit;
+    }
+  }
+
+  // De dagen die WoopSocial nog niet heeft, aanvullen uit de losse video's. Alleen dagen van WoopSocial
+  // hebben likes; daaraan is te zien tot wanneer die loopt. Een nul aan het eind is meestal nog niet
+  // geteld en geldt dus niet. Komt WoopSocial later met de dag, dan vervangt dat cijfer dit.
+  async function vulDagenAan() {
+    const vandaag = dagNL();
+    const acc = (await rest(`stat_accounts?select=platform,dag,weergaven,likes&dag=gte.${plusDagen(vandaag, -34)}&order=dag`)) || [];
+    const posts = await alleRijen("stat_posts?select=id,platform,geplaatst&order=id");
+    const bekendTot = Object.fromEntries([...new Set(posts.map((p) => p.platform))].map((pf) =>
+      [pf, acc.filter((a) => a.platform === pf && a.likes != null && a.weergaven).at(-1)?.dag || plusDagen(vandaag, -35)]));
+    const eerste = Object.values(bekendTot).sort()[0];
+    if (!eerste) return;
+    const metingen = await alleRijen(`stat_posts_dag?select=id,dag,weergaven&dag=gte.${plusDagen(eerste, -7)}&order=dag,id`);
+    await upsert("stat_accounts", Object.entries(bekendTot).flatMap(([platform, na]) =>
+      Object.entries(groeiPerDag(posts.filter((p) => p.platform === platform), metingen, na, vandaag)).map(([dag, weergaven]) => ({ platform, dag, weergaven }))));
   }
 
   async function bewaarFout(err) {
@@ -164,7 +240,7 @@ export function maakStatistieken({ cfg, rest, log, droog }) {
     const metVolgers = rijen.filter((r) => r.volgers != null);
     const volgersNu = metVolgers.at(-1)?.volgers ?? null;
     const volgersToen = metVolgers.filter((r) => r.dag < van).at(-1)?.volgers ?? metVolgers[0]?.volgers ?? null;
-    const laatsteDag = rijen.filter((r) => r.weergaven).at(-1)?.dag || null;
+    const laatsteDag = rijen.filter((r) => r.weergaven != null).at(-1)?.dag || null;
     return { weergaven: som(van, tot), ervoor: som(plusDagen(van, -dagen), plusDagen(van, -1)), volgersNu, volgersGroei: volgersNu != null && volgersToen != null ? volgersNu - volgersToen : null, laatsteDag };
   }
   // Dezelfde video op meerdere platforms samenvoegen.
@@ -183,7 +259,7 @@ export function maakStatistieken({ cfg, rest, log, droog }) {
     return Object.entries(s).map(([soort, x]) => ({ soort, aantal: x.aantal, gem: Math.round(x.weergaven / x.aantal) })).sort((a, b) => b.gem - a.gem);
   }
   const voet = (status) => (status
-    ? `Cijfers opgehaald ${tijdNL(status.opgehaald)}. ${cfg.composioSleutel ? "Cijfers per video en volgers zijn live (elke 15 minuten); weergaven per dag komen van WoopSocial (één keer per dag)." : "WoopSocial ververst ongeveer één keer per dag."}`
+    ? `Cijfers opgehaald ${tijdNL(status.opgehaald)}. ${cfg.composioSleutel ? "De nieuwste video's zijn live (elk kwartier), volgers elk uur. Weergaven per dag komen van WoopSocial; de laatste dagen, die daar nog missen, zijn opgeteld uit de losse video's." : "WoopSocial ververst ongeveer één keer per dag."}`
     : "Nog geen cijfers opgehaald.");
 
   function blokPeriode({ acc, posts, titel }, van, tot, dagen) {
@@ -252,5 +328,5 @@ export function maakStatistieken({ cfg, rest, log, droog }) {
     return { ...(cfg.out ? soortenUitMappen(cfg.out) : {}), ...Object.fromEntries(scr.map((s) => [s.nr, s.soort])) };
   }
 
-  return { haalOp, bewaarFout, overzicht, dagrapport, weekrapport, soortKaart };
+  return { haalOp, vulDagenAan, bewaarFout, overzicht, dagrapport, weekrapport, soortKaart };
 }

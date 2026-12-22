@@ -147,7 +147,9 @@ let soorten = {};
 const live = maakLive({ cfg, rest, log, droog, soortVan: (nr) => (nr && soorten[nr]) || null });
 async function haalLive() {
   soorten = await stats.soortKaart();
-  return live.haalLive();
+  const r = await live.haalLive();
+  await stats.vulDagenAan();
+  return r;
 }
 
 // Elk uur de statistieken ophalen. Mislukt het, dan over een kwartier opnieuw.
