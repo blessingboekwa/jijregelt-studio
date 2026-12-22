@@ -459,6 +459,19 @@ async function markeerOnline(lijst) {
 }
 
 // ---------- starten ----------
+// Met --blijf mag er maar één bode tegelijk draaien. De Taakplanner start hem elke
+// 5 minuten; draait hij al, dan stopt deze nieuwe meteen. Een poort op de eigen
+// laptop dient als slot: die komt vanzelf vrij als de bode stopt of crasht.
+if (blijf) {
+  const { createServer } = await import("node:net");
+  const slot = createServer();
+  const vrij = await new Promise((ok) => {
+    slot.once("error", () => ok(false));
+    slot.listen(47831, "127.0.0.1", () => ok(true));
+  });
+  if (!vrij) process.exit(0);
+  slot.unref();
+}
 try {
   if (onlineArg !== null) await markeerOnline(onlineArg);
   else if (werk) await toonWerk();
