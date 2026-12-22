@@ -1,6 +1,6 @@
 // Regels voor de wachtrij van de klusjesman.
 export const MAX_POGINGEN = 2; // daarna stopt de klusjesman met deze klus en meldt het één keer
-export const MAX_STORINGEN = 12; // daarna telt een storing toch als mislukt (kost anders steeds Claude-gebruik)
+export const MAX_STORINGEN = 3; // zoveel storingen per klus zijn gratis; elke nieuwe poging kan Claude-gebruik of stemtekens kosten
 export const RUST_NA_STORING = 10 * 60000;
 
 // Geen internet is geen fout van de klus.
@@ -12,15 +12,14 @@ export function magNu(staat, sleutel, nu = Date.now()) {
   return !s || nu - s.laatst >= RUST_NA_STORING;
 }
 
-// Werkt de staat bij na een fout. Geeft "storing", "opnieuw" of "gestopt".
+// Werkt de staat bij na een fout. De storingen worden pas gewist als de klus lukt. Geeft "storing", "opnieuw" of "gestopt".
 export function naFout(staat, sleutel, storing, nu = Date.now()) {
   staat.storing ||= {};
   staat.mislukt ||= {};
   if (storing) {
     const aantal = (staat.storing[sleutel]?.aantal || 0) + 1;
-    if (aantal < MAX_STORINGEN) { staat.storing[sleutel] = { aantal, laatst: nu }; return "storing"; }
+    if (aantal <= MAX_STORINGEN) { staat.storing[sleutel] = { aantal, laatst: nu }; return "storing"; }
   }
-  delete staat.storing[sleutel];
   staat.mislukt[sleutel] = (staat.mislukt[sleutel] || 0) + 1;
   return staat.mislukt[sleutel] < MAX_POGINGEN ? "opnieuw" : "gestopt";
 }

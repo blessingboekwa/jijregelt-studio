@@ -89,8 +89,9 @@ describe("klusjesman", { concurrency: true }, () => {
     assert.equal(s.mislukt.k, undefined);
     assert.equal(magNu(s, "k", 2000), false); assert.equal(magNu(s, "k", 1000 + 10 * 60000), true);
     assert.equal(naFout(s, "k", false), "opnieuw"); assert.equal(naFout(s, "k", false), "gestopt"); assert.equal(magNu(s, "k"), false);
-    const eindeloos = {}; let r; for (let i = 0; i < 12; i++) r = naFout(eindeloos, "k", true);
-    assert.equal(r, "opnieuw"); // na twaalf storingen toch meetellen
+    const eindeloos = {}; let r; for (let i = 0; i < 4; i++) r = naFout(eindeloos, "k", true);
+    assert.equal(r, "opnieuw"); // na drie storingen toch meetellen
+    assert.equal(naFout(eindeloos, "k", true), "gestopt"); // dus nooit meer dan vijf keer
   });
 
   test("half werk: aanmelding in Root.tsx gaat mee, eigen werk in Root.tsx niet", async (t) => {
@@ -116,7 +117,7 @@ describe("klusjesman", { concurrency: true }, () => {
     writeFileSync(join(m, "scripts/stills.sh"), "exit 0\n");
     for (const p of ["npx", "ffprobe", "python"]) writeFileSync(join(m, "bin", p), "#!/bin/bash\nexit 0\n");
     writeFileSync(join(m, "bin/ffmpeg"), "#!/bin/bash\necho '    I: -14 LUFS' >&2\n");
-    writeFileSync(join(m, "bin/npm"), "#!/bin/bash\n[ -e stuk ] && exit 1\necho nieuw > \"$5\"\n");
+    writeFileSync(join(m, "bin/npm"), "#!/bin/bash\nif [ -e stuk ]; then echo half > \"$5.loudnorm.tmp.mp4\"; exit 1; fi\necho nieuw > \"$5\"\n");
     writeFileSync(join(m, "out/videos/99 - Oud.mp4"), "oud");
     writeFileSync(join(m, "stuk"), "");
     const draai = () => draaiProces(BASH, ["scripts/finish-video.sh", "99-test", "Nieuw"], { cwd: m, minuten: 1 });

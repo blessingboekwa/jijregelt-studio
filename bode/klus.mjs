@@ -19,7 +19,7 @@ import { maakMelder } from "./melden.mjs";
 import { maakMaker } from "./maken.mjs";
 import { draaiProces } from "./processen.mjs";
 import { maakSlot } from "./slot.mjs";
-import { doeEerste, isStoring, magNu, naFout } from "./rij.mjs";
+import { MAX_STORINGEN, doeEerste, isStoring, magNu, naFout } from "./rij.mjs";
 
 const HIER = dirname(fileURLToPath(import.meta.url));
 const STUDIO = "https://studio.jijregelthet.nl";
@@ -400,7 +400,7 @@ try {
       const ids = klus.sleutel.slice(9).split("-").join(",");
       await rest(`feedback?id=in.(${ids})&status=in.(ontvangen,bezig)`, { method: "PATCH", body: JSON.stringify({ status: "niet_gedaan", antwoord: `Dit lukte niet automatisch: ${err.message.slice(0, 300)}`, bijgewerkt: new Date().toISOString() }) }).catch(() => {});
     }
-    if (uitkomst !== "storing" || staat.storing[klus.sleutel].aantal === 3) await meld({ titel: "Er ging iets mis bij een klus", tekst: `${err.message.slice(0, 200)}\n${opnieuw ? "Ik probeer het straks opnieuw." : "Ik stop met deze klus. Start een sessie met Claude Code om het te bekijken."}` }).catch((e) => log(`Melding lukte niet: ${e.message}`));
+    if (uitkomst !== "storing" || staat.storing[klus.sleutel].aantal === MAX_STORINGEN) await meld({ titel: "Er ging iets mis bij een klus", tekst: `${err.message.slice(0, 200)}\n${opnieuw ? "Ik probeer het straks opnieuw." : "Ik stop met deze klus. Start een sessie met Claude Code om het te bekijken."}` }).catch((e) => log(`Melding lukte niet: ${e.message}`));
   }
 } finally {
   slot.geef();

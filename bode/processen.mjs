@@ -14,10 +14,12 @@ const vraag = (bestand, args) => new Promise((ok) => execFile(bestand, args, { w
 // bash-processen met dat label tellen ook als beginpunt.
 const MET_LABEL = 'for p in /proc/[0-9]*; do if grep -qa "KLUS_LABEL=$1" "$p/environ" 2>/dev/null; then cat "$p/winpid"; echo; fi; done';
 async function afstammelingen(wortel, label) {
-  const [win, gelabeld] = await Promise.all([
-    vraag("powershell", ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.Ticks)\" }"]),
+  const vraagWindows = () => vraag("powershell", ["-NoProfile", "-NonInteractive", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.CreationDate.Ticks)\" }"]);
+  let [win, gelabeld] = await Promise.all([
+    vraagWindows(),
     vraag(BASH, ["-c", `PATH=/usr/bin; ${MET_LABEL}`, "zoek", label]),
   ]);
+  if (!win) win = await vraagWindows(); // net wakker uit slaapstand kan dit traag zijn
   const start = new Map(), banden = [];
   const rijen = win.split(/\r?\n/).map((r) => r.trim().split(" ")).filter((r) => r.length === 3);
   for (const [pid, , tijd] of rijen) start.set(Number(pid), BigInt(tijd));
@@ -32,7 +34,7 @@ async function afstammelingen(wortel, label) {
     for (const [o, k] of banden) if (gevonden.has(o)) gevonden.add(k);
   }
   gevonden.delete(process.pid); // nooit onszelf
-  return [...gevonden].filter((pid) => pid > 4 && (start.has(pid) || pid === wortel));
+  return [...gevonden].filter((pid) => pid > 4 && (!start.size || start.has(pid) || pid === wortel));
 }
 
 // Zonder label: alles wat klusjesman `pid` gestart heeft.
