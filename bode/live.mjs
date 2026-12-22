@@ -18,6 +18,9 @@ const NAAM = { tiktok: "TikTok", instagram: "Instagram" };
 const PER_PAGINA = { tiktok: 10, instagram: 20 };
 const ALLES_ELKE = 12 * 60 * 60 * 1000;
 const VOLGERS_ELKE = 60 * 60 * 1000;
+// In hetzelfde Composio-account staan ook de muziekaccounts van Blessing (Visualizer studio). Deze studio
+// leest alleen haar eigen accounts, herkend aan de naam. Niet gevonden is een fout, nooit een ander account.
+const EIGEN_NAAM = /^jijregelt/;
 // Posts die dit bestand zelf toevoegt (WoopSocial kende ze nog niet) krijgen een id met tt_ of ig_.
 export const EIGEN_ID = /^(tt|ig)_/;
 const schoon = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -86,14 +89,15 @@ export function maakLive({ cfg, rest, log, droog, soortVan = () => null }) {
     await rpc("notifications/initialized", {}, true);
   }
   // Eén Composio-tool uitvoeren; geeft het data-deel van het antwoord terug.
-  async function voer(slug, _account, args) {
+  async function voer(slug, account, args) {
     const res = await rpc("tools/call", {
       name: "COMPOSIO_MULTI_EXECUTE_TOOL",
-      arguments: { tools: [{ tool_slug: slug, arguments: args }], sync_response_to_workbench: false, thought: "Statistieken lezen voor de studio" },
+      arguments: { tools: [{ tool_slug: slug, arguments: args, account }], sync_response_to_workbench: false, thought: "Statistieken lezen voor de studio" },
     });
     const tekst = res?.content?.find((c) => c.type === "text")?.text || "{}";
-    const antwoord = JSON.parse(tekst)?.data?.results?.[0]?.response;
-    if (!antwoord || antwoord.successful === false) throw new Error(`${slug}: ${String(antwoord?.error || tekst).slice(0, 200)}`);
+    const uitslag = JSON.parse(tekst)?.data?.results?.[0];
+    const antwoord = uitslag?.response;
+    if (!antwoord || antwoord.successful === false) throw new Error(`${slug}: ${String(antwoord?.error || uitslag?.error || tekst).slice(0, 200)}`);
     if (antwoord.data === undefined && antwoord.data_preview !== undefined) throw Object.assign(new Error(`${slug}: het antwoord was te lang en kwam ingekort terug`), { ingekort: true });
     return antwoord.data;
   }
@@ -108,9 +112,21 @@ export function maakLive({ cfg, rest, log, droog, soortVan = () => null }) {
       }
     }
   }
+  // Welke accounts zijn van deze studio? Twee keer per dag opnieuw kijken, en na een fout.
+  let eigen = null;
+  let eigenOp = 0;
   async function accounts() {
     await verbind();
-    return { tiktok: { naam: "tiktok" }, instagram: { naam: "instagram" } };
+    if (eigen && Date.now() - eigenOp < ALLES_ELKE) return eigen;
+    const res = await rpc("tools/call", {
+      name: "COMPOSIO_MANAGE_CONNECTIONS",
+      arguments: { toolkits: Object.keys(NAAM).map((name) => ({ name, action: "list" })) },
+    });
+    const lijst = JSON.parse(res?.content?.find((c) => c.type === "text")?.text || "{}")?.data?.results || {};
+    const isEigen = (a) => ["username", "display_name"].some((k) => EIGEN_NAAM.test(schoon(zoek(a.user_info, k)).replaceAll(" ", "")));
+    eigen = Object.fromEntries(Object.keys(NAAM).map((pf) => [pf, (lijst[pf]?.accounts || []).find((a) => a.status === "active" && isEigen(a))?.id || null]));
+    eigenOp = Date.now();
+    return eigen;
   }
 
   async function tiktok(account, alles, metVolgers) {
@@ -174,7 +190,11 @@ export function maakLive({ cfg, rest, log, droog, soortVan = () => null }) {
     const delen = [];
     const fouten = [];
     for (const [pf, f] of [["tiktok", tiktok], ["instagram", instagram]]) {
-      if (!acc[pf]) continue;
+      if (!acc[pf]) {
+        fouten.push(`Het ${NAAM[pf]}-account van Jij regelt 't is niet gevonden in Composio.`);
+        eigen = null;
+        continue;
+      }
       const alles = Date.now() - (allesOp[pf] || 0) >= ALLES_ELKE;
       try {
         const deel = await f(acc[pf], alles, Date.now() - (volgersOp[pf] || 0) >= VOLGERS_ELKE);
@@ -183,6 +203,7 @@ export function maakLive({ cfg, rest, log, droog, soortVan = () => null }) {
         if (deel.volgers != null) volgersOp[pf] = Date.now();
       } catch (err) {
         fouten.push(`${pf}: ${err.message}`);
+        eigen = null;
       }
     }
 

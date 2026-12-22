@@ -80,7 +80,10 @@ const link = (i) => `https://www.tiktok.com/@jijregelthet/video/${77000000000000
 
 // Nagebouwd internet: Composio (kort lange antwoorden in, net als het echte) en WoopSocial.
 function nepNet(t, { videos = [], media = [], woopPosts = [], woopDagen = {} } = {}) {
-  const stand = { videos, media, woopPosts, woopDagen, vragen: [] };
+  const stand = { videos, media, woopPosts, woopDagen, vragen: [], gebruikt: new Set(), gekoppeld: {
+    tiktok: [{ id: "tiktok_muziek", alias: "muziek", status: "active", is_default: true, user_info: { data: { user: { display_name: "Blessing Boekwa" } } } }, { id: "tiktok_jrt", status: "active", user_info: { data: { user: { display_name: "Jij Regel ‘t" } } } }],
+    instagram: [{ id: "instagram_muziek", alias: "muziek", status: "active", is_default: true, user_info: { username: "blessing.boekwa" } }, { id: "instagram_jrt", status: "active", user_info: { username: "jijregelthet" } }],
+  } };
   const echt = globalThis.fetch;
   t.after(() => { globalThis.fetch = echt; });
   const json = (o) => ({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }), text: async () => JSON.stringify(o) });
@@ -94,7 +97,13 @@ function nepNet(t, { videos = [], media = [], woopPosts = [], woopDagen = {} } =
     assert.equal(u.host, "connect.composio.dev");
     const b = JSON.parse(o.body);
     if (b.method !== "tools/call") return json({ result: {} });
-    const { tool_slug: slug, arguments: a } = b.params.arguments.tools[0];
+    if (b.params.name === "COMPOSIO_MANAGE_CONNECTIONS") {
+      assert.ok(b.params.arguments.toolkits.every((x) => x.action === "list"), "alleen kijken, nooit koppelen of verwijderen");
+      const results = Object.fromEntries(b.params.arguments.toolkits.map(({ name }) => [name, { accounts: stand.gekoppeld[name] }]));
+      return json({ result: { content: [{ type: "text", text: JSON.stringify({ successful: true, data: { results } }) }] } });
+    }
+    const { tool_slug: slug, arguments: a, account } = b.params.arguments.tools[0];
+    stand.gebruikt.add(account);
     stand.vragen.push([slug, a]);
     let data;
     if (slug === "TIKTOK_LIST_VIDEOS") {
@@ -131,6 +140,23 @@ test("meer dan 13 TikTok-video's komen allemaal binnen, in kleine pagina's", asy
   assert.equal(tiktok(db).find((p) => p.url === link(33)).weergaven, 133);
   assert.deepEqual(lijsten(stand), [10, 10, 10, 10]);
   assert.equal(db.stat_status[0].fout, null);
+});
+
+test("alleen de eigen accounts, ook als de muziekaccounts het standaardaccount zijn", async (t) => {
+  const { stand, live } = opzet(t, { videos: [video(1, 10, 5)] });
+  await live.haalLive();
+  assert.deepEqual([...stand.gebruikt].sort(), ["instagram_jrt", "tiktok_jrt"]);
+});
+
+test("is het eigen account weg, dan een fout en geen cijfers van de muziek", async (t) => {
+  const { stand, db, live } = opzet(t, { videos: [video(1, 10, 5)] });
+  stand.gekoppeld.tiktok.pop();
+  await live.haalLive();
+  assert.equal(tiktok(db).length, 0);
+  assert.match(db.stat_status[0].fout, /TikTok-account van Jij regelt 't is niet gevonden/);
+  stand.gekoppeld.instagram.pop();
+  await assert.rejects(live.haalLive(), /niet gevonden/);
+  assert.ok(!stand.gebruikt.has("tiktok_muziek") && !stand.gebruikt.has("instagram_muziek"));
 });
 
 test("komt een antwoord toch ingekort terug, dan met een kleinere pagina opnieuw", async (t) => {

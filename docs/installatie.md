@@ -133,4 +133,5 @@ Met een Composio-sleutel haalt de bode de cijfers per video en het aantal volger
 
 1. TikTok en Instagram zijn gekoppeld in Composio (gedaan op 21-12-2026).
 2. **Sleutel (jij, gedaan op 22-12-2026):** de Composio **Connect**-sleutel (begint met `ck_`) van het account waarin TikTok en Instagram gekoppeld zijn. Die staat als `COMPOSIO_API_KEY` in `bode/.env` (ingevoerd met de skill "sleutel-veilig-invoeren", nooit in de chat). De bode praat ermee met `https://connect.composio.dev/mcp`; een projectsleutel (`ak_`) werkt hier niet.
-3. **Bode herstarten (Claude).** In het logboek verschijnt elk kwartier "Live opgehaald: ...".
+3. **Alleen de eigen accounts.** In hetzelfde Composio-account staan ook de muziekaccounts van de Visualizer studio (alias "muziek"). De bode kiest het account waarvan de naam met "Jij regelt" begint; vindt hij dat niet, dan geeft hij een fout.
+4. **Bode herstarten (Claude).** In het logboek verschijnt elk kwartier "Live opgehaald: ...".
