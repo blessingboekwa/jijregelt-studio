@@ -1,4 +1,4 @@
-// Live cijfers van TikTok en Instagram via Composio (elke 15 minuten). Alleen lezen:
+// Live cijfers van TikTok en Instagram via Composio Connect (elke 15 minuten). Alleen lezen:
 // dit bestand post, plant of verwijdert nooit iets.
 //
 // WoopSocial (statistieken.mjs) blijft de bron voor de cijfers per dag en voor de
@@ -6,10 +6,26 @@
 // het aantal volgers bij met wat TikTok en Instagram nu zelf laten zien.
 // Een post wordt herkend aan zijn link (TikTok-video-id of Instagram-shortcode).
 
-const COMPOSIO = "https://backend.composio.dev/api/v3";
+const MCP = "https://connect.composio.dev/mcp";
 const TZ = "Europe/Amsterdam";
 const dagNL = (d = new Date()) => new Date(d).toLocaleDateString("sv-SE", { timeZone: TZ });
 const eersteRegel = (t) => String(t || "").split(/\r?\n/)[0].trim();
+const schoon = (t) => String(t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+
+// Welke studio-video hoort bij deze tekst? Eerst de eerste regel van de caption
+// (TikTok plakt regels aan elkaar, dus: begint de tekst ermee), anders de titel.
+function videoVoorTekst(tekst, vids) {
+  const t = schoon(tekst);
+  for (const v of vids) {
+    const c = schoon(eersteRegel(v.caption));
+    if (c.length >= 15 && t.startsWith(c)) return v.nr;
+  }
+  for (const v of vids) {
+    const ti = schoon(v.titel);
+    if (ti.length >= 15 && t.includes(ti)) return v.nr;
+  }
+  return null;
+}
 
 // Sleutel van een post uit zijn link: "tiktok:7721691177149304103" of "instagram:DhNL-HIQ4ra".
 export function postSleutel(url) {
@@ -32,28 +48,47 @@ function zoek(obj, sleutel, diepte = 0) {
 }
 
 export function maakLive({ cfg, rest, log, droog, soortVan = () => null }) {
-  async function composio(pad, opties = {}) {
-    const r = await fetch(COMPOSIO + pad, {
-      ...opties,
-      headers: { "x-api-key": cfg.composioSleutel, "Content-Type": "application/json", ...(opties.headers || {}) },
+  // Composio Connect spreekt MCP (JSON-RPC over HTTP). De sleutel (ck_...) hoort bij het
+  // Connect-account waarin TikTok en Instagram gekoppeld zijn.
+  let sessie = null;
+  let volgnr = 0;
+  async function rpc(method, params, melding = false) {
+    const koppen = { "x-consumer-api-key": cfg.composioSleutel, "Content-Type": "application/json", Accept: "application/json, text/event-stream" };
+    if (sessie) koppen["mcp-session-id"] = sessie;
+    const r = await fetch(MCP, {
+      method: "POST", headers: koppen,
+      body: JSON.stringify(melding ? { jsonrpc: "2.0", method, params } : { jsonrpc: "2.0", id: ++volgnr, method, params }),
     });
+    sessie = r.headers.get("mcp-session-id") || sessie;
     const tekst = await r.text();
-    if (!r.ok) throw new Error(`Composio ${opties.method || "GET"} ${pad.split("?")[0]}: ${r.status} ${tekst.slice(0, 200)}`);
-    return tekst ? JSON.parse(tekst) : null;
+    if (!r.ok) throw new Error(`Composio ${method}: ${r.status} ${tekst.replaceAll(cfg.composioSleutel, "<sleutel>").slice(0, 200)}`);
+    if (melding) return null;
+    const data = (r.headers.get("content-type") || "").includes("event-stream")
+      ? tekst.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5)).pop()
+      : tekst;
+    const j = JSON.parse(data);
+    if (j.error) throw new Error(`Composio ${method}: ${j.error.message || "fout"}`);
+    return j.result;
   }
-  async function voer(slug, account, args) {
-    const r = await composio(`/tools/execute/${slug}`, {
-      method: "POST",
-      body: JSON.stringify({ connected_account_id: account.id, user_id: account.user_id, arguments: args }),
+  async function verbind() {
+    sessie = null;
+    await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "jrt-studio-bode", version: "1" } });
+    await rpc("notifications/initialized", {}, true);
+  }
+  // Eén Composio-tool uitvoeren; geeft het data-deel van het antwoord terug.
+  async function voer(slug, _account, args) {
+    const res = await rpc("tools/call", {
+      name: "COMPOSIO_MULTI_EXECUTE_TOOL",
+      arguments: { tools: [{ tool_slug: slug, arguments: args }], sync_response_to_workbench: false, thought: "Statistieken lezen voor de studio" },
     });
-    if (r?.successful === false) throw new Error(`${slug}: ${String(r.error || "mislukt").slice(0, 200)}`);
-    return r?.data;
+    const tekst = res?.content?.find((c) => c.type === "text")?.text || "{}";
+    const antwoord = JSON.parse(tekst)?.data?.results?.[0]?.response;
+    if (!antwoord || antwoord.successful === false) throw new Error(`${slug}: ${String(antwoord?.error || tekst).slice(0, 200)}`);
+    return antwoord.data;
   }
   async function accounts() {
-    const r = await composio("/connected_accounts?toolkit_slugs=tiktok,instagram&statuses=ACTIVE&limit=50");
-    const lijst = r?.items || r?.data || [];
-    const kies = (slug) => lijst.find((a) => (a.toolkit?.slug || a.toolkit_slug || a.appName || "").toLowerCase() === slug);
-    return { tiktok: kies("tiktok"), instagram: kies("instagram") };
+    await verbind();
+    return { tiktok: { naam: "tiktok" }, instagram: { naam: "instagram" } };
   }
 
   async function tiktok(account) {
@@ -105,7 +140,6 @@ export function maakLive({ cfg, rest, log, droog, soortVan = () => null }) {
   async function haalLive() {
     if (!cfg.composioSleutel) throw new Error("COMPOSIO_API_KEY ontbreekt in bode/.env.");
     const acc = await accounts();
-    if (!acc.tiktok && !acc.instagram) throw new Error("Geen actieve TikTok- of Instagram-koppeling in Composio voor deze sleutel.");
     const nu = new Date().toISOString();
     const vandaag = dagNL();
     const delen = [];
@@ -122,18 +156,20 @@ export function maakLive({ cfg, rest, log, droog, soortVan = () => null }) {
     // Bestaande posts (van WoopSocial) herkennen aan hun link.
     const bestaand = (await rest("stat_posts?select=id,url,video_nr,soort")) || [];
     const perSleutel = Object.fromEntries(bestaand.map((b) => [postSleutel(b.url), b]).filter(([k]) => k));
-    const vids = (await rest("videos?select=nr,caption")) || [];
-    const videoVanCaption = Object.fromEntries(vids.filter((v) => eersteRegel(v.caption)).map((v) => [eersteRegel(v.caption), v.nr]));
+    const vids = (await rest("videos?select=nr,titel,caption")) || [];
 
     const rijen = [];
     for (const deel of delen) {
       for (const p of deel.posts) {
         if (!p.geplaatst) continue;
         const b = perSleutel[p.sleutel];
-        const nr = b?.video_nr || videoVanCaption[eersteRegel(p.tekst)] || null;
+        const nr = b?.video_nr || videoVoorTekst(p.tekst, vids);
+        const eigen = !b || /^(tt|ig)_/.test(b.id); // niet via WoopSocial geplaatst
         rijen.push({
           id: b?.id || `${p.platform === "tiktok" ? "tt" : "ig"}_${p.id_extern}`,
-          post_id: b ? undefined : `${p.platform}_${p.id_extern}`,
+          // Zelfde video op TikTok en Instagram samen laten tellen: via het videonummer, anders de begintekst.
+          post_id: eigen ? (nr ? `video_${nr}` : `tekst_${schoon(p.tekst).slice(0, 40)}`) : undefined,
+          nieuw: !b,
           platform: p.platform, video_nr: nr, soort: b?.soort || soortVan(nr),
           tekst: p.tekst.slice(0, 2200), url: p.url, geplaatst: p.geplaatst,
           weergaven: p.weergaven, likes: p.likes, reacties: p.reacties, shares: p.shares, saves: p.saves,
@@ -142,8 +178,8 @@ export function maakLive({ cfg, rest, log, droog, soortVan = () => null }) {
       }
     }
     // Bestaande rijen: alleen de cijfers bijwerken. Nieuwe rijen (niet via WoopSocial geplaatst): toevoegen.
-    const nieuw = rijen.filter((r) => r.post_id !== undefined);
-    const oud = rijen.filter((r) => r.post_id === undefined).map(({ post_id, ...r }) => r);
+    const nieuw = rijen.filter((r) => r.nieuw).map(({ nieuw: _, ...r }) => r);
+    const oud = rijen.filter((r) => !r.nieuw).map(({ nieuw: _, post_id, ...r }) => (post_id === undefined ? r : { ...r, post_id }));
     const upsert = (tabel, lijst) =>
       lijst.length && !droog
         ? rest(tabel, { method: "POST", headers: { "Content-Type": "application/json", Prefer: "resolution=merge-duplicates" }, body: JSON.stringify(lijst) })
