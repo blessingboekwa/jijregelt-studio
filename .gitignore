@@ -6,4 +6,5 @@ node_modules/
 bode/staat.json
 bode/log/
 bode/klus-staat.json
+bode/backup-staat.json
 bode/klus.lock

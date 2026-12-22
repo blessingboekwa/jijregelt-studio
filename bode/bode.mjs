@@ -29,6 +29,7 @@ import { maakMelder, maakVapidSleutels } from "./melden.mjs";
 import { maakPoster } from "./posten.mjs";
 import { maakStatistieken } from "./statistieken.mjs";
 import { maakLive } from "./live.mjs";
+import { maakBackup } from "./backup.mjs";
 
 const HIER = dirname(fileURLToPath(import.meta.url));
 const VERSIE = "2";
@@ -488,7 +489,10 @@ try {
 }
 if (blijf && onlineArg === null && !werk && !overzicht && aanvraagArg === null && !telegramKoppel && !telegramTest && !pushSleutels && !statistieken && rapportArg === null) {
   log("De bode draait. Elke minuut kijkt hij of er iets nieuws is.");
-  const elkeKeer = () => ronde().catch((err) => log(`Fout: ${err.message}`)).finally(startKlus);
+  // Eén keer per dag een back-up van het videoproject naar GitHub (zie backup.mjs).
+  const backup = maakBackup({ videos: dirname(cfg.out), map: HIER, log, meld });
+  const elkeKeer = () => ronde().catch((err) => log(`Fout: ${err.message}`))
+    .then(() => (droog ? null : backup())).catch((err) => log(`Back-up: ${err.message}`)).finally(startKlus);
   startKlus();
   setInterval(elkeKeer, ELKE);
 }

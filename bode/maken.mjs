@@ -14,6 +14,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { BACKUP_PADEN } from "./backup.mjs";
 
 const MAP_PATROON = /^\d{2}-[a-z0-9-]+$/;
 const SOORTEN = ["hook", "tekst", "lijst", "bron"];
@@ -54,6 +55,7 @@ export function maakMaker({ VIDEOS, WERK, rest, log, meld, claude, droog }) {
   async function vrijeWerkmap(eigen) {
     const uit = await draai(GIT, ["status", "--porcelain", "--untracked-files=all"]);
     const anders = uit.split(/\r?\n/).filter(Boolean).map((r) => r.slice(3).replace(/^"|"$/g, ""))
+      .filter((pad) => !BACKUP_PADEN.some((b) => pad.startsWith(b))) // captions en scripts: de dagelijkse back-up legt die vast
       .filter((pad) => !eigen.some((e) => pad === e || pad.startsWith(e.endsWith("/") ? e : `${e}/`)));
     return anders;
   }
