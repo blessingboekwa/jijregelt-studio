@@ -224,7 +224,7 @@ export const Video${nr} = (props: VideoProps) => <Sjabloon {...props} spec={spec
       audioDir: nr,
       scenes: [
         ...script.scenes.map((sc) => ({ id: sc.id, text: sc.stem })),
-        ...(script.oproep ? [{ id: "oproep", text: "Wat moet er nog meer in de app? Zet het in de reacties. Of ga naar de site." }] : []),
+        ...(script.oproep ? [{ id: "oproep", text: "Wat moet er nog meer in de app? Zet het in de reacties, of ga naar de site." }] : []),
         { id: "volg", text: "Volg voor de bouw." },
       ],
     };
