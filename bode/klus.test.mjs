@@ -30,6 +30,29 @@ describe("klusjesman", { concurrency: true }, () => {
     assert.equal(statSync(`${m}/uit.txt`).size, grootte, "er loopt niets door");
   });
 
+  test("valt de klusjesman zelf weg, dan stopt ook alles wat hij gestart had", async (t) => {
+    const m = map(t);
+    writeFileSync(`${m}/kind.mjs`, `import { appendFileSync } from "node:fs"; setInterval(() => appendFileSync(process.argv[2], "x"), 100); setTimeout(() => process.exit(), 40000);`);
+    writeFileSync(`${m}/klus.mjs`, `import { draaiProces } from ${JSON.stringify(new URL("./processen.mjs", import.meta.url).href)}; await draaiProces(${JSON.stringify(BASH)}, ["-c", \`npx -c 'node "${m}/kind.mjs" "${m}/uit.txt"'\`]);`);
+    const p = spawn(process.execPath, [`${m}/klus.mjs`], { stdio: "ignore" });
+    for (let i = 0; i < 300 && !existsSync(`${m}/uit.txt`); i++) await wacht(100);
+    p.kill();
+    await wacht(3000);
+    const grootte = statSync(`${m}/uit.txt`).size;
+    await wacht(1500);
+    assert.equal(statSync(`${m}/uit.txt`).size, grootte);
+  });
+
+  test("als los programma: resultaat komt terug en het sluit daarna vanzelf", async (t) => {
+    const m = map(t);
+    writeFileSync(`${m}/los.mjs`, `import { draaiProces } from ${JSON.stringify(new URL("./processen.mjs", import.meta.url).href)};
+      const node = process.execPath; for (let i = 0; i < 3; i++) console.log((await draaiProces(node, ["-p", "'goed' + " + i])).stdout.trim());
+      await draaiProces(node, ["-e", "process.exit(4)"]).catch((e) => console.log("code", e.code));
+      await draaiProces(node, ["-e", "setInterval(()=>{},9)"], { minuten: 0.02 }).catch((e) => console.log("verlopen", e.verlopen));`);
+    const uit = execFileSync(process.execPath, [`${m}/los.mjs`], { encoding: "utf8", timeout: 40000 });
+    assert.deepEqual(uit.trim().split(/\r?\n/), ["goed0", "goed1", "goed2", "code 4", "verlopen true"]);
+  });
+
   test("gewone uitvoer, invoer en fouten komen goed door", async () => {
     assert.equal((await draaiProces(process.execPath, ["-e", "process.stdin.pipe(process.stdout)"], { invoer: "één" })).stdout, "één");
     await assert.rejects(draaiProces(process.execPath, ["-e", "console.error('stuk');process.exit(3)"]), (e) => e.code === 3 && /stuk/.test(e.stderr));
@@ -115,6 +138,7 @@ describe("klusjesman", { concurrency: true }, () => {
     const script = readFileSync(new URL("../../tiktok-videos/scripts/finish-video.sh", import.meta.url), "utf8").replace(/^export PATH=.*$/m, 'export PATH="$PWD/bin:$PATH"');
     writeFileSync(join(m, "scripts/finish-video.sh"), script);
     writeFileSync(join(m, "scripts/stills.sh"), "exit 0\n");
+    writeFileSync(join(m, "scripts/muziek.sh"), "cp \"$2\" \"$3\"\n");
     for (const p of ["npx", "ffprobe", "python"]) writeFileSync(join(m, "bin", p), "#!/bin/bash\nexit 0\n");
     writeFileSync(join(m, "bin/ffmpeg"), "#!/bin/bash\necho '    I: -14 LUFS' >&2\n");
     writeFileSync(join(m, "bin/npm"), "#!/bin/bash\nif [ -e stuk ]; then echo half > \"$5.loudnorm.tmp.mp4\"; exit 1; fi\necho nieuw > \"$5\"\n");

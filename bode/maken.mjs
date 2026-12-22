@@ -349,7 +349,8 @@ Verder:
 - Schrijf alleen in src/videos/${map}/ en uitspraak.json. Geen gedeelde onderdelen, geen andere video's.
 - Tekst in beeld moet bij de stem blijven passen.
 - Houd je aan de vaste regels (veilige zones, hook op frame 0, Briefje linksonder, niets over elkaar).
-- Kan iets echt niet (bijv. een bestand dat niet bestaat, zoals muziek), zet dan gedaan op false en zeg in één zin wat ze moet aanleveren.
+- Muziek: elke video krijgt na het renderen vanzelf een zacht vast deuntje. Wil ze het anders, schrijf dan src/videos/${map}/muziek.json met {"volume": "uit"}, "zachter", "normaal" of "harder" (gewoon = "normaal"). Een ander nummer kan alleen als zij het aanlevert.
+- Kan iets echt niet (bijv. een bestand dat niet bestaat), zet dan gedaan op false en zeg in één zin wat ze moet aanleveren.
 
 Antwoord met ALLEEN dit JSON-object. "antwoord" is hooguit twee korte zinnen, je-vorm, Nederlands: wat je gedaan hebt. Geen uitleg over regels of credits.
 {
