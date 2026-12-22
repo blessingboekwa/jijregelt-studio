@@ -3,6 +3,8 @@
 // - nieuw      -> video uit de studio-opslag naar WoopSocial, post inplannen -> ingepland
 // - annuleren  -> post uit WoopSocial halen (kan alleen zolang hij niet verstuurd wordt) -> geannuleerd
 // - ingepland  -> nakijken: geplaatst? dan video op Online en melden; mislukt? melden
+// - bezig      -> langer dan 10 minuten? Dan stopte de bode halverwege: opzoeken in WoopSocial
+// Geeft Blessing feedback na het inplannen, dan gaat de post uit de planning (als dat nog kan).
 //
 // Beveiligingen: alleen goedgekeurde video's met de goedgekeurde versie; nooit iets
 // met een video die al online staat; nooit twee keer (de database staat maar één
@@ -12,10 +14,12 @@
 const WOOP = "https://api.woopsocial.com/v1";
 const PLATFORM = { tiktok: "TIKTOK", instagram: "INSTAGRAM" };
 const NAAM = { tiktok: "TikTok", instagram: "Instagram" };
+const VAST_NA = 10 * 60 * 1000;
+const DOOR_FEEDBACK = "Uit de planning gehaald omdat je feedback gaf. Keur de video daarna goed en plan hem opnieuw in.";
 
-export function maakPoster({ cfg, rest, api, log, meld, droog }) {
+export function maakPoster({ cfg, rest, api, log, meld, droog, haal = fetch }) {
   async function woop(pad, opties = {}) {
-    const r = await fetch(WOOP + pad, {
+    const r = await haal(WOOP + pad, {
       ...opties,
       headers: { Authorization: `Bearer ${cfg.woopSleutel}`, "Content-Type": "application/json", ...(opties.headers || {}) },
     });
@@ -66,6 +70,7 @@ export function maakPoster({ cfg, rest, api, log, meld, droog }) {
     const gepakt = await zet(rij.id, { status: "bezig" }, "&status=eq.nieuw");
     if (!gepakt?.length) return;
     let postId = null; // gezet zodra WoopSocial de post heeft: daarna nooit meer "mislukt"
+    let verstuurd = false;
     try {
       const [v] = await rest(`videos?nr=eq.${rij.video_nr}&select=nr,titel,status,versie,video_pad`);
       if (!v) throw new Error("Video bestaat niet meer.");
@@ -91,6 +96,7 @@ export function maakPoster({ cfg, rest, api, log, meld, droog }) {
       };
       const check = await woop("/posts/validate", { method: "POST", body: JSON.stringify(post) });
       if (!check.isValid) throw new Error(check.errors.map((e) => e.message).join(" "));
+      verstuurd = true;
       postId = (await woop("/posts", { method: "POST", body: JSON.stringify(post) })).id;
       await zet(rij.id, { status: "ingepland", woop_post_id: postId, fout: null });
       log(`Video ${rij.video_nr} ingepland op ${rij.platforms.join(" en ")} voor ${rij.tijd} (WoopSocial ${postId}).`);
@@ -99,6 +105,11 @@ export function maakPoster({ cfg, rest, api, log, meld, droog }) {
         // De post staat al in WoopSocial. Blijf op "ingepland", anders kan hij opnieuw worden ingepland.
         log(`Video ${rij.video_nr}: post ${postId} staat in WoopSocial, maar bijwerken lukte niet: ${err.message}`);
         await zet(rij.id, { status: "ingepland", woop_post_id: postId }).catch((e) => log(`Kon post-id niet bewaren: ${e.message}`));
+        return;
+      }
+      if (verstuurd && !(err.status < 500)) {
+        // Geen duidelijk antwoord: de post kan er toch staan. Laat hem op "bezig"; herstel() zoekt het straks uit.
+        log(`Video ${rij.video_nr}: onduidelijk of de post in WoopSocial staat (${err.message}). Ik kijk het over 10 minuten na.`);
         return;
       }
       log(`Inplannen van video ${rij.video_nr} mislukt: ${err.message}`);
@@ -119,7 +130,7 @@ export function maakPoster({ cfg, rest, api, log, meld, droog }) {
       if (rij.woop_post_id) await woop(`/posts/${rij.woop_post_id}`, { method: "DELETE" });
       await zet(rij.id, { status: "geannuleerd" }, "&status=eq.annuleren");
       log(`Inplanning van video ${rij.video_nr} geannuleerd.`);
-      await meld({ titel: `Video ${rij.video_nr} niet meer ingepland`, tekst: "Hij is uit de planning gehaald.", pad: `#/video/${rij.video_nr}` });
+      await meld({ titel: `Video ${rij.video_nr} niet meer ingepland`, tekst: rij.fout === DOOR_FEEDBACK ? DOOR_FEEDBACK : "Hij is uit de planning gehaald.", pad: `#/video/${rij.video_nr}` });
     } catch (err) {
       if (err.status === 409) {
         // Wordt al verstuurd: niet meer te stoppen. Gewoon laten nakijken.
@@ -129,6 +140,54 @@ export function maakPoster({ cfg, rest, api, log, meld, droog }) {
         await zet(rij.id, { status: "geannuleerd" }, "&status=eq.annuleren");
       } else log(`Annuleren van video ${rij.video_nr} lukte niet: ${err.message}`);
     }
+  }
+
+  // ---------- feedback na het inplannen: post tegenhouden ----------
+  async function stopBijFeedback(rij) {
+    const fb = await rest(`feedback?video_nr=eq.${rij.video_nr}&gemaakt=gt.${encodeURIComponent(rij.gemaakt)}&select=id&limit=1`);
+    if (!fb?.length) return false;
+    if (rij.woop_post_id) {
+      // Al (deels) verstuurd: niet meer te stoppen, gewoon nakijken.
+      const post = await woop(`/posts/${rij.woop_post_id}`).catch((e) => { if (e.status === 404) return null; throw e; });
+      if (post && !(post.socialAccountPosts || []).every((d) => d.deliveryStatus === "NOT_STARTED")) return false;
+    }
+    const gepakt = await zet(rij.id, { status: "annuleren", fout: DOOR_FEEDBACK }, `&status=eq.${rij.status}`);
+    if (!gepakt?.length) return true; // net veranderd: volgende ronde opnieuw kijken
+    log(`Video ${rij.video_nr}: feedback na het inplannen, dus uit de planning.`);
+    await annuleer({ ...rij, status: "annuleren", fout: DOOR_FEEDBACK });
+    return true;
+  }
+
+  // ---------- vastzittende inplanning ----------
+  // Zoekt precies deze post: zelfde tijd, zelfde caption, gemaakt na het inplannen.
+  async function zoekPost(rij) {
+    let cursor = "";
+    for (let i = 0; i < 20; i++) {
+      const data = await woop(`/social-account-posts?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+      if (!Array.isArray(data?.socialAccountPosts)) throw new Error("Onverwacht antwoord van WoopSocial.");
+      const p = data.socialAccountPosts.find((x) => Date.parse(x.schedule?.scheduledFor) === Date.parse(rij.tijd)
+        && Date.parse(x.createdAt) >= Date.parse(rij.gemaakt) - 5 * 60000
+        && (x.content?.[0]?.text || "").trim() === rij.caption.trim());
+      if (p) return p.postId;
+      cursor = data.nextCursor;
+      if (!cursor) return null;
+    }
+    throw new Error("Te veel posts om te doorzoeken.");
+  }
+  async function herstel(rij) {
+    if (Date.now() - Date.parse(rij.bijgewerkt) < VAST_NA) return;
+    // Lukt opzoeken niet, dan blijft hij op "bezig" en proberen we het de volgende ronde weer.
+    const postId = rij.woop_post_id || await zoekPost(rij);
+    if (postId) {
+      await zet(rij.id, { status: "ingepland", woop_post_id: postId, fout: null }, "&status=eq.bezig");
+      log(`Video ${rij.video_nr}: inplannen bleef hangen, maar de post staat in WoopSocial (${postId}).`);
+      return;
+    }
+    const fout = "Het inplannen stopte halverwege. Er is niets geplaatst. Plan hem opnieuw in.";
+    const gepakt = await zet(rij.id, { status: "mislukt", fout }, "&status=eq.bezig");
+    if (!gepakt?.length) return;
+    log(`Video ${rij.video_nr}: inplannen bleef hangen en de post staat niet in WoopSocial. Op mislukt gezet.`);
+    await meld({ titel: `Inplannen van video ${rij.video_nr} lukte niet`, tekst: fout, pad: `#/video/${rij.video_nr}` });
   }
 
   // ---------- nakijken ----------
@@ -167,9 +226,15 @@ export function maakPoster({ cfg, rest, api, log, meld, droog }) {
     });
   }
 
+  let loopt = false; // rondes kunnen elkaar overlappen; posten doen we nooit dubbel
   return async function planRonde() {
-    if (!cfg.woopSleutel) return;
-    const rijen = await rest("inplanningen?status=in.(nieuw,annuleren,ingepland)&select=*&order=id").catch((err) => {
+    if (!cfg.woopSleutel || loopt) return;
+    loopt = true;
+    try { await ronde(); } finally { loopt = false; }
+  };
+
+  async function ronde() {
+    const rijen = await rest("inplanningen?status=in.(nieuw,bezig,annuleren,ingepland)&select=*&order=id").catch((err) => {
       if (/PGRST205|42P01|404/.test(err.message)) return null; // fase 3 nog niet in de database
       throw err;
     });
@@ -181,12 +246,14 @@ export function maakPoster({ cfg, rest, api, log, meld, droog }) {
     accounts = null;
     for (const r of rijen) {
       try {
-        if (r.status === "nieuw") await plan(r);
+        if (r.status === "bezig") await herstel(r);
+        else if (r.status !== "annuleren" && await stopBijFeedback(r)) continue;
+        else if (r.status === "nieuw") await plan(r);
         else if (r.status === "annuleren") await annuleer(r);
         else await kijkNa(r);
       } catch (err) {
         log(`Inplanning ${r.id} (video ${r.video_nr}): ${err.message}`);
       }
     }
-  };
+  }
 }
