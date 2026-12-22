@@ -11,10 +11,10 @@
 // Credits: een goedgekeurd script (ook met Blessings aangepaste tekst) en
 // feedback gelden als akkoord. Bij feedback mag Claude voice.json aanpassen;
 // deze code maakt daarna alleen de fragmenten die echt veranderd zijn.
-import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BACKUP_PADEN } from "./backup.mjs";
+import { draaiProces } from "./processen.mjs";
 
 const MAP_PATROON = /^\d{2}-[a-z0-9-]+$/;
 const SOORTEN = ["hook", "tekst", "lijst", "bron"];
@@ -36,15 +36,14 @@ const PATH_EXTRA = [NODE_MAP, FFMPEG_MAP, join(PYTHON, ".."), "C:\\Program Files
 export function maakMaker({ VIDEOS, WERK, rest, log, meld, claude, droog }) {
   const env = { ...process.env, PATH: [...PATH_EXTRA, process.env.PATH || ""].join(";") };
 
-  function draai(bestand, args, { minuten = 15, invoer } = {}) {
-    return new Promise((ok, fout) => {
-      const p = execFile(bestand, args, { cwd: VIDEOS, env, windowsHide: true, timeout: minuten * 60000, maxBuffer: 64 * 1024 * 1024, encoding: "utf8" },
-        (err, stdout, stderr) => {
-          if (err) return fout(new Error(`${[bestand.split(/[\\/]/).pop(), ...args].join(" ").slice(0, 120)}: ${(stderr || stdout || err.message).trim().slice(-500)}`));
-          ok(stdout);
-        });
-      if (invoer !== undefined) p.stdin.end(invoer);
-    });
+  // Bij een time-out stopt ook alles wat dit programma gestart heeft (zie processen.mjs).
+  async function draai(bestand, args, { minuten = 15, invoer } = {}) {
+    try {
+      return (await draaiProces(bestand, args, { cwd: VIDEOS, env, minuten, invoer })).stdout;
+    } catch (err) {
+      const uitleg = err.verlopen ? err.message : (err.stderr || err.stdout || err.message).trim().slice(-500);
+      throw new Error(`${[bestand.split(/[\\/]/).pop(), ...args].join(" ").slice(0, 120)}: ${uitleg}`);
+    }
   }
   const bash = (opdracht, opties) => draai(BASH, ["-c", opdracht], opties);
   const npx = (args, opties) => bash(`npx ${args}`, opties);
@@ -64,9 +63,18 @@ export function maakMaker({ VIDEOS, WERK, rest, log, meld, claude, droog }) {
   // niet verloren en kan de klus door. Alleen als het uitsluitend om videomappen gaat;
   // andere wijzigingen (Blessing of een sessie werkt in het project) blijven wachten.
   const VIDEO_PAD = /^(src\/videos\/(\d{2,3})-[^/]+\/|public\/audio\/(\d{2,3})\/)/;
+  const AANMELDING = /^(import \{ calculateVideo\d+Metadata, Video\d+ \} from "\.\/videos\/[a-z0-9-]+\/Video\d+";|<Composition|id="\d{2}-[a-z0-9-]+"|component=\{Video\d+\}|(width|height|fps)=\{VIDEO\.\w+\}|durationInFrames=\{VIDEO\.fps \* \d+\}|defaultProps=\{\{ scenes: \[\] \}\}|calculateMetadata=\{calculateVideo\d+Metadata\}|\/>)$/;
+  async function alleenAangemeld() {
+    const regels = (await draai(GIT, ["diff", "HEAD", "-U0", "--", "src/Root.tsx"])).split(/\r?\n/).filter((r) => /^[+-]/.test(r) && !/^(\+\+\+|---) /.test(r));
+    return regels.length > 0 && regels.every((r) => r[0] === "+" && AANMELDING.test(r.slice(1).trim()));
+  }
   async function bewaarHalfWerk(anders) {
-    if (!anders.length || !anders.every((pad) => VIDEO_PAD.test(pad))) return anders;
-    const nrs = [...new Set(anders.map((pad) => { const m = pad.match(VIDEO_PAD); return m[2] || m[3]; }))];
+    const rest = anders.filter((pad) => pad !== "src/Root.tsx");
+    if (!anders.length || !rest.every((pad) => VIDEO_PAD.test(pad))) return anders;
+    // Root.tsx hoort erbij als er alleen een nieuwe video in is aangemeld (scripts/new-video.mjs).
+    if (rest.length < anders.length && !(await alleenAangemeld())) return anders;
+    const nrs = [...new Set(rest.map((pad) => { const m = pad.match(VIDEO_PAD); return m[2] || m[3]; }))];
+    if (!nrs.length) nrs.push("onbekend (alleen Root.tsx)");
     log(`Half werk van video ${nrs.join(", ")} gevonden; als wip opgeslagen zodat de klus door kan.`);
     if (droog || process.env.KLUS_TEST) return [];
     await commit(`wip: half werk van video ${nrs.join(", ")} bewaard\n\nEen eerdere klus stopte halverwege (bijv. renderen mislukt). Bewaard zodat de stem niet verloren gaat.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, anders);
@@ -398,5 +406,5 @@ Maak haar feedback daarbij NIET ongedaan: wat zij vroeg (groter, lager, andere s
     await commit(`wip: video ${s.nr} half af (mislukt in de studio)\n\nBewaard zodat de gemaakte stem niet verloren gaat.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, [`src/videos/${script.map}/`, `public/audio/${s.nr}/`, "src/Root.tsx"]);
   }
 
-  return { maakVideo, verwerkFeedback, vrijeWerkmap, bewaarHalf };
+  return { maakVideo, verwerkFeedback, vrijeWerkmap, bewaarHalfWerk, bewaarHalf };
 }

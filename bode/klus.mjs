@@ -11,13 +11,15 @@
 // Claude Code krijgt geen toegang tot Supabase of sleutels: alleen lezen,
 // zoeken en de vijf officiële sites. De klusjesman zet het resultaat zelf
 // in de studio.
-import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, appendFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import { maakMelder } from "./melden.mjs";
 import { maakMaker } from "./maken.mjs";
+import { draaiProces } from "./processen.mjs";
+import { maakSlot } from "./slot.mjs";
+import { doeEerste, isStoring, magNu, naFout } from "./rij.mjs";
 
 const HIER = dirname(fileURLToPath(import.meta.url));
 const STUDIO = "https://studio.jijregelthet.nl";
@@ -70,37 +72,14 @@ function leesStaat() {
 function bewaarStaat(staat) {
   if (!droog) writeFileSync(KSTAAT, JSON.stringify(staat, null, 2));
 }
-const MAX_POGINGEN = 2; // daarna stopt de klusjesman met deze klus en meldt het één keer
 
-// ---------- één klus tegelijk ----------
-function leeft(pid) {
-  try { process.kill(pid, 0); return true; } catch (e) { return e.code === "EPERM"; }
-}
-let ververs = null;
-function pakSlot(tweede = false) {
-  // Atomair: "wx" faalt als het bestand al bestaat, ook als twee klussen in dezelfde seconde starten.
-  try {
-    writeFileSync(LOCK, String(process.pid), { flag: "wx" });
-  } catch (e) {
-    if (e.code !== "EEXIST" || tweede) return false;
-    let pid = 0;
-    let leeftijd = 0;
-    try { pid = Number(readFileSync(LOCK, "utf8")); leeftijd = (Date.now() - statSync(LOCK).mtimeMs) / 60000; } catch { return false; }
-    // Het slot wordt elke minuut ververst zolang de klus loopt.
-    if (pid && leeft(pid) && leeftijd < 10) return false;
-    log("Oud slot gevonden (vastgelopen klus?), opgeruimd.");
-    rmSync(LOCK, { force: true });
-    return pakSlot(true);
-  }
-  ververs = setInterval(() => { try { writeFileSync(LOCK, String(process.pid)); } catch { /* niets */ } }, 60000);
-  return true;
-}
-const geefSlot = () => { clearInterval(ververs); rmSync(LOCK, { force: true }); };
+// ---------- één klus tegelijk (slot.mjs) ----------
+const slot = maakSlot({ pad: LOCK, log });
 
 // ---------- Claude Code zonder venster ----------
 // Standaard: alleen lezen, zoeken en de vijf officiële sites (scripts schrijven).
 // Met `schrijven` (fase B): lezen plus schrijven in één map, geen web, nooit Bash.
-function claude(prompt, { schrijven = null, minuten = MAX_MINUTEN } = {}) {
+async function claude(prompt, { schrijven = null, minuten = MAX_MINUTEN } = {}) {
   const tools = schrijven
     ? ["Read", "Glob", "Grep", "Skill", ...schrijven.mag]
     : ["Read", "Glob", "Grep", "Skill", "WebSearch", ...BRONNEN.map((d) => `WebFetch(domain:${d})`), ...BRONNEN.map((d) => `WebFetch(domain:www.${d})`)];
@@ -108,26 +87,18 @@ function claude(prompt, { schrijven = null, minuten = MAX_MINUTEN } = {}) {
     ? ["Bash", "NotebookEdit", "WebFetch", "WebSearch", "Read(./.env)", "Read(./.env.*)", ...schrijven.magNiet]
     : ["Bash", "Write", "Edit", "NotebookEdit", "Read(./.env)", "Read(./.env.*)"];
   const args = ["-p", "--output-format", "json", "--strict-mcp-config", "--permission-mode", "default", "--allowedTools", ...tools, "--disallowedTools", ...verboden];
-  return new Promise((ok, fout) => {
-    const p = spawn(CLAUDE, args, { cwd: VIDEOS, windowsHide: true });
-    let uit = "";
-    let err = "";
-    const klok = setTimeout(() => { p.kill(); fout(new Error(`Claude deed er langer dan ${minuten} minuten over.`)); }, minuten * 60000);
-    p.stdout.on("data", (d) => (uit += d));
-    p.stderr.on("data", (d) => (err += d));
-    p.on("error", (e) => { clearTimeout(klok); fout(e); });
-    p.on("close", (code) => {
-      clearTimeout(klok);
-      if (code !== 0) return fout(new Error(`Claude stopte met code ${code}: ${err.slice(0, 300)}`));
-      try {
-        const res = JSON.parse(uit);
-        if (res.is_error) return fout(new Error(`Claude gaf een fout: ${String(res.result).slice(0, 300)}`));
-        log(`Claude: ${Math.round(res.duration_ms / 1000)} s, ${res.num_turns} stappen, ${Math.round(((res.usage?.input_tokens || 0) + (res.usage?.cache_creation_input_tokens || 0) + (res.usage?.cache_read_input_tokens || 0) + (res.usage?.output_tokens || 0)) / 1000)}k tokens.`);
-        ok(res.result);
-      } catch (e) { fout(new Error(`Onleesbaar antwoord van Claude: ${uit.slice(0, 300)}`)); }
-    });
-    p.stdin.end(prompt);
-  });
+  let uit;
+  try {
+    uit = (await draaiProces(CLAUDE, args, { cwd: VIDEOS, minuten, invoer: prompt })).stdout;
+  } catch (err) {
+    if (err.verlopen) throw new Error(`Claude deed er langer dan ${minuten} minuten over.`);
+    throw new Error(`Claude stopte: ${err.message} ${(err.stderr || err.stdout || "").slice(-300)}`);
+  }
+  let res;
+  try { res = JSON.parse(uit); } catch { throw new Error(`Onleesbaar antwoord van Claude: ${uit.slice(0, 300)}`); }
+  if (res.is_error) throw new Error(`Claude gaf een fout: ${String(res.result).slice(0, 300)}`);
+  log(`Claude: ${Math.round(res.duration_ms / 1000)} s, ${res.num_turns} stappen, ${Math.round(((res.usage?.input_tokens || 0) + (res.usage?.cache_creation_input_tokens || 0) + (res.usage?.cache_read_input_tokens || 0) + (res.usage?.output_tokens || 0)) / 1000)}k tokens.`);
+  return res.result;
 }
 function haalJson(tekst) {
   const begin = tekst.indexOf("{");
@@ -272,11 +243,12 @@ const PATCH = (pad, velden) => rest(pad, { method: "PATCH", headers: { Prefer: "
 async function meldWachten(sleutel, tekst) {
   const staat = leesStaat();
   staat.gemeld ||= {};
-  if (staat.gemeld[sleutel]) return;
+  if (staat.gemeld[sleutel]) return "wacht";
   staat.gemeld[sleutel] = Date.now();
   bewaarStaat(staat);
   log(tekst);
-  await meld({ titel: "Klus wacht even", tekst });
+  await meld({ titel: "Klus wacht even", tekst }).catch((e) => log(`Melding lukte niet: ${e.message}`));
+  return "wacht"; // de volgende klus in de rij mag voor
 }
 
 async function videoKlus(s, a) {
@@ -331,7 +303,7 @@ async function feedbackKlus(video, lijst) {
 
 // ---------- welke klus? ----------
 // Feedback: per video alles in één keer. Video's met voorrang eerst.
-async function feedbackKlusZoeken(alleenVoorrang) {
+async function feedbackKlusZoeken(alleenVoorrang, mag) {
   const fb = await rest("feedback?status=eq.ontvangen&select=*&order=id");
   if (!fb.length) return null;
   const videos = await rest("videos?select=*"); // * : werkt ook zonder voorrang-kolom
@@ -349,13 +321,15 @@ async function feedbackKlusZoeken(alleenVoorrang) {
     }
     if (alleenVoorrang && !video.voorrang) continue;
     const sleutel = `feedback-${lijst.map((f) => f.id).join("-")}`;
-    if ((leesStaat().mislukt[sleutel] || 0) >= MAX_POGINGEN) continue;
+    if (!mag(sleutel)) continue;
     return { sleutel, doe: () => feedbackKlus(video, lijst) };
   }
   return null;
 }
 
-async function volgendeKlus() {
+async function volgendeKlus(overgeslagen = new Set()) {
+  const staat = leesStaat();
+  const mag = (sleutel) => !overgeslagen.has(sleutel) && magNu(staat, sleutel);
   // We hebben het slot, dus er draait geen andere klus: feedback die nog op "bezig" staat
   // is blijven hangen (bijv. internet weg toen hij mislukte). Terug in de rij.
   const hangt = await rest("feedback?status=eq.bezig&select=id");
@@ -364,7 +338,7 @@ async function volgendeKlus() {
     log(`Feedback ${hangt.map((f) => f.id).join(", ")} bleef op "bezig" hangen; terug in de rij gezet.`);
   }
   // 0. Feedback op een video met voorrang gaat voor alles.
-  const snel = await feedbackKlusZoeken(true);
+  const snel = await feedbackKlusZoeken(true, mag);
   if (snel) return snel;
   // 1. Afgewezen script waarvan de aanvraag nog openstaat: nieuwe versie.
   const afgewezen = await rest("scripts?status=eq.afgewezen&aanvraag_id=not.is.null&select=*&order=id");
@@ -372,7 +346,7 @@ async function volgendeKlus() {
     const [a] = await rest(`aanvragen?id=eq.${s.aanvraag_id}&select=*`);
     if (a && a.status === "script_klaar") {
       const sleutel = `herschrijf-${s.id}`;
-      if ((leesStaat().mislukt[sleutel] || 0) >= MAX_POGINGEN) continue;
+      if (!mag(sleutel)) continue;
       return { sleutel, doe: () => schrijfScript({ aanvraag: a, nr: s.nr, versie: s.versie + 1, afwijzing: { tekst: s.tekst, reden: s.reden }, oudScriptId: s.id }) };
     }
   }
@@ -382,15 +356,15 @@ async function volgendeKlus() {
     const [a] = await rest(`aanvragen?id=eq.${s.aanvraag_id}&select=*`);
     if (!a || !["script_klaar", "goedgekeurd"].includes(a.status)) continue;
     const sleutel = `video-${s.id}`;
-    if ((leesStaat().mislukt[sleutel] || 0) >= MAX_POGINGEN) continue;
+    if (!mag(sleutel)) continue;
     return { sleutel, script: s, doe: () => videoKlus(s, a) };
   }
   // 3. Feedback op een video die nog niet online staat: alles van één video in één keer.
-  const fbKlus = await feedbackKlusZoeken(false);
+  const fbKlus = await feedbackKlusZoeken(false, mag);
   if (fbKlus) return fbKlus;
   // 4. Nieuwe aanvraag.
   const open = await rest("aanvragen?status=eq.ontvangen&select=*&order=id");
-  const a = open.find((x) => (leesStaat().mislukt[`aanvraag-${x.id}`] || 0) < MAX_POGINGEN);
+  const a = open.find((x) => mag(`aanvraag-${x.id}`));
   if (a) {
     const v = await rest("videos?select=nr");
     const s = await rest("scripts?select=nr&status=neq.vervangen");
@@ -401,19 +375,24 @@ async function volgendeKlus() {
 }
 
 // ---------- starten ----------
-if (!pakSlot()) process.exit(0);
+if (!(await slot.pak())) process.exit(0);
 let klus = null;
 try {
-  klus = await volgendeKlus();
-  if (klus) await klus.doe();
-  else if (droog) log("Geen klus.");
+  const gedaan = await doeEerste(volgendeKlus, (k) => (klus = k));
+  if (!gedaan && !klus && droog) log("Geen klus.");
+  if (gedaan && !droog) {
+    const staat = leesStaat();
+    if (staat.storing?.[gedaan.sleutel]) { delete staat.storing[gedaan.sleutel]; bewaarStaat(staat); }
+  }
 } catch (err) {
   log(`Fout: ${err.message}`);
   if (klus && !droog) {
     const staat = leesStaat();
-    staat.mislukt[klus.sleutel] = (staat.mislukt[klus.sleutel] || 0) + 1;
+    // Internet weg of laptop in slaap: niet meetellen, over tien minuten opnieuw.
+    const uitkomst = naFout(staat, klus.sleutel, isStoring(err.message) || slot.geslapen());
     bewaarStaat(staat);
-    const opnieuw = staat.mislukt[klus.sleutel] < MAX_POGINGEN;
+    const opnieuw = uitkomst !== "gestopt";
+    if (uitkomst === "storing") log("Storing (internet of slaapstand): telt niet als poging, over tien minuten opnieuw.");
     // Video die twee keer mislukt: wat er al is (betaalde audio) als wip opslaan, zodat de werkmap schoon is.
     if (!opnieuw && klus.sleutel.startsWith("video-")) await maker.bewaarHalf(klus.script).catch((e) => log(`Halve video bewaren lukte niet: ${e.message}`));
     // Feedback die twee keer mislukt: niet laten hangen, maar uitleggen in de studio.
@@ -421,8 +400,8 @@ try {
       const ids = klus.sleutel.slice(9).split("-").join(",");
       await rest(`feedback?id=in.(${ids})&status=in.(ontvangen,bezig)`, { method: "PATCH", body: JSON.stringify({ status: "niet_gedaan", antwoord: `Dit lukte niet automatisch: ${err.message.slice(0, 300)}`, bijgewerkt: new Date().toISOString() }) }).catch(() => {});
     }
-    await meld({ titel: "Er ging iets mis bij een klus", tekst: `${err.message.slice(0, 200)}\n${opnieuw ? "Ik probeer het straks nog één keer." : "Ik stop met deze klus. Start een sessie met Claude Code om het te bekijken."}` });
+    if (uitkomst !== "storing" || staat.storing[klus.sleutel].aantal === 3) await meld({ titel: "Er ging iets mis bij een klus", tekst: `${err.message.slice(0, 200)}\n${opnieuw ? "Ik probeer het straks opnieuw." : "Ik stop met deze klus. Start een sessie met Claude Code om het te bekijken."}` }).catch((e) => log(`Melding lukte niet: ${e.message}`));
   }
 } finally {
-  geefSlot();
+  slot.geef();
 }
