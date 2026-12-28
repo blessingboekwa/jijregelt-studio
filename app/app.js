@@ -869,6 +869,10 @@ function scriptScherm(id) {
     }
     const nieuweTekst = vak.value.trim();
     if (status === "goedgekeurd" && nieuweTekst && nieuweTekst !== s.tekst.trim()) waarden.aangepaste_tekst = nieuweTekst;
+    // Meteen laten zien dat de tik is aangekomen, en niet twee keer versturen.
+    const knoppen = [...inhoud.querySelectorAll("button")];
+    for (const k of knoppen) k.disabled = true;
+    melding("Bezig…");
     try {
       await bewaar("scripts", "update", waarden, s.id);
       Object.assign(s, waarden);
@@ -876,6 +880,8 @@ function scriptScherm(id) {
       location.hash = "#/";
     } catch (err) {
       console.error(err);
+      for (const k of knoppen) k.disabled = false;
+      melding("Dat lukte niet. Probeer het opnieuw.");
       fout.textContent = "Dat lukte niet. Probeer het opnieuw.";
     }
   }
@@ -1243,7 +1249,7 @@ function demoStatistieken() {
 // Alleen de laatste navigatie telt: een trager, ouder scherm (bijv. een video
 // die nog laadt) mag een nieuwer scherm niet meer overschrijven.
 let routeNr = 0;
-async function route() {
+async function route(blijfStaan) {
   const mijn = ++routeNr;
   const actueel = () => mijn === routeNr;
   await laadPosters();
@@ -1263,12 +1269,22 @@ async function route() {
     else a.removeAttribute("aria-current");
   }
   scherm.focus({ preventScroll: true });
-  window.scrollTo(0, 0);
+  if (!blijfStaan) window.scrollTo(0, 0);
 }
 
+let bezigVerversen = false, nogEens = false;
+// Veel wijzigingen tegelijk: één keer laden, nooit door elkaar, en je blijft staan waar je was.
 async function verversStil() {
-  await laadAlles().catch(() => {});
-  if (!bezigMetIets()) await route();
+  if (bezigVerversen) { nogEens = true; return; }
+  bezigVerversen = true;
+  try {
+    do {
+      await new Promise((ok) => setTimeout(ok, 300));
+      nogEens = false;
+      await laadAlles().catch(() => {});
+      if (!bezigMetIets()) await route(true);
+    } while (nogEens);
+  } finally { bezigVerversen = false; }
 }
 
 async function start() {
