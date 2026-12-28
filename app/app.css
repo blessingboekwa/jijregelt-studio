@@ -192,3 +192,7 @@ a.top-link .top-titel { text-decoration: underline; text-decoration-color: var(-
   .stat-kop { flex-direction: row; align-items: center; justify-content: space-between; }
   .stat-raster { display: grid; grid-template-columns: 1fr 1fr; gap: 0 24px; align-items: start; }
 }
+
+.knop.rand.gevaar { border-color: #B3261E; }
+.verwijder { margin-top: 24px; }
+.verwijder .blok { display: flex; flex-direction: column; gap: 10px; }

@@ -218,6 +218,44 @@ async function zetVoorrang(v, aan) {
   v.voorrang = voorrang;
 }
 
+// Video verwijderen: eerst een knop, dan pas na een tweede tik echt weg.
+function verwijderBlok(v) {
+  const vak = el("div", { class: "verwijder" });
+  const dicht = () => vak.replaceChildren(el("button", { class: "knop rand gevaar", type: "button", onclick: open }, "Video verwijderen"));
+  function open() {
+    const reden = lopend(v.nr) ? "Deze video is ingepland. Annuleer eerst het inplannen."
+      : openFeedback(v.nr).some((f) => f.status === "bezig") ? "Claude past deze video nu aan. Wacht tot dat klaar is." : null;
+    const weg = el("button", { class: "knop rood", type: "button", onclick: async () => {
+      weg.disabled = true;
+      try {
+        await verwijderVideo(v);
+        melding("Video verwijderd.");
+        location.hash = "#/";
+      } catch (err) {
+        console.error(err);
+        melding("Verwijderen lukte niet. Probeer het opnieuw.");
+        weg.disabled = false;
+      }
+    } }, "Ja, definitief verwijderen");
+    vak.replaceChildren(el("div", { class: "blok" },
+      el("b", {}, reden || "Deze video definitief verwijderen?"),
+      reden ? null : el("p", { class: "uitleg" }, "Hij verdwijnt uit de studio, met je feedback. Je laptop wist ook het videobestand. Dit kun je niet terugdraaien."),
+      reden || v.status !== "online" ? null : el("p", { class: "uitleg" }, "Wat al op TikTok of Instagram staat, blijft daar staan."),
+      reden ? null : weg,
+      el("button", { class: "knop rand", type: "button", onclick: dicht }, "Annuleren")));
+  }
+  dicht();
+  return vak;
+}
+async function verwijderVideo(v) {
+  if (!demo) {
+    const { error } = await sb.rpc("verwijder_video", { p_nr: v.nr });
+    if (error) throw error;
+  }
+  const i = videos.indexOf(v);
+  if (i >= 0) videos.splice(i, 1);
+}
+
 // ---------- schermen ----------
 // ---------- inplannen (fase 3) ----------
 const PLATFORMS = [["tiktok", "TikTok"], ["instagram", "Instagram"]];
@@ -609,7 +647,8 @@ async function videoScherm(nr, actueel = () => true) {
       chip(STATUS[v.status] || v.status, v.status),
       v.caption ? el("div", { class: "blok" }, el("span", { class: "label" }, "Caption"), v.caption) : null,
       ...knoppen,
-      feedbackLijst(v, speler)].filter((k) => k != null && k !== false));
+      feedbackLijst(v, speler),
+      verwijderBlok(v)].filter((k) => k != null && k !== false));
   };
   async function wijzig(e, status, tekst) {
     e.currentTarget.disabled = true;
