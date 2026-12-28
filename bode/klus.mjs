@@ -368,7 +368,9 @@ async function volgendeKlus(overgeslagen = new Set()) {
   if (a) {
     const v = await rest("videos?select=nr");
     const s = await rest("scripts?select=nr&status=neq.vervangen");
-    const hoogste = Math.max(0, ...[...v, ...s].map((x) => parseInt(x.nr, 10)).filter(Number.isFinite));
+    // Nummers van verwijderde video's nooit opnieuw gebruiken (de tabel bestaat misschien nog niet).
+    const weg = await rest("verwijderd?select=nr").catch((err) => { if (/ 404 |PGRST205|42P01/.test(err.message)) return []; throw err; });
+    const hoogste = Math.max(0, ...[...v, ...s, ...weg].map((x) => parseInt(x.nr, 10)).filter(Number.isFinite));
     return { sleutel: `aanvraag-${a.id}`, doe: () => schrijfScript({ aanvraag: a, nr: String(hoogste + 1).padStart(2, "0"), versie: 1 }) };
   }
   return null;

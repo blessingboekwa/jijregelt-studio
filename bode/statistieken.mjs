@@ -18,6 +18,11 @@ const WOOP = "https://api.woopsocial.com/v1";
 const NAAM = { tiktok: "TikTok", instagram: "Instagram", youtube: "YouTube" };
 const METRIEK = { followers: "volgers", views: "weergaven", likes: "likes", comments: "reacties", shares: "shares", saves: "saves" };
 const TELLERS = ["weergaven", "likes", "reacties", "shares", "saves"];
+const ICOON = { tiktok: "🎵", instagram: "📸", youtube: "▶️" };
+const VOLGORDE = ["tiktok", "instagram", "youtube"];
+const PLEK = ["🥇", "🥈", "🥉", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"];
+// Lange titels afkappen op een heel woord, zodat ze op één regel blijven.
+const kort = (t, max = 60) => (t.length <= max ? t : `${t.slice(0, max + 1).replace(/\s+\S*$/, "")}…`);
 
 const TZ = "Europe/Amsterdam";
 // Datum als JJJJ-MM-DD in Nederlandse tijd.
@@ -119,17 +124,19 @@ export function maakStatistieken({ cfg, rest, log, droog }) {
 
     // Live (live.mjs) kent een nieuwe post soms eerder dan WoopSocial en heeft hem dan al toegevoegd met
     // een eigen id. Zelfde link is zelfde post: die rij gebruiken, anders telt de video dubbel.
-    const inDb = (await rest("stat_posts?select=id,url,gemeten,weergaven,likes,reacties,shares,saves").catch(() => [])) || [];
+    const inDb = (await rest("stat_posts?select=id,url,video_nr,soort,gemeten,weergaven,likes,reacties,shares,saves").catch(() => [])) || [];
     const nuInDb = Object.fromEntries(inDb.map((r) => [r.id, r]));
     const liveRij = Object.fromEntries(inDb.filter((r) => EIGEN_ID.test(r.id)).map((r) => [postSleutel(r.url), r.id]).filter(([k]) => k));
 
     const nu = new Date().toISOString();
     const postRijen = posts.map((p) => {
-      const nr = videoVanPost[p.postId] || videoVanCaption[eersteRegel(p.text)] || null;
+      // Is de video verwijderd uit de studio, dan houdt de post de koppeling die hij al had.
+      const oud = nuInDb[p.socialAccountPostId] || nuInDb[liveRij[postSleutel(p.externalPostUrl)]];
+      const nr = videoVanPost[p.postId] || videoVanCaption[eersteRegel(p.text)] || oud?.video_nr || null;
       const m = p.metrics || {};
       return {
         id: nuInDb[p.socialAccountPostId] ? p.socialAccountPostId : liveRij[postSleutel(p.externalPostUrl)] || p.socialAccountPostId, post_id: p.postId, platform: platformVan(p.platform),
-        video_nr: nr, soort: (nr && soortVanVideo[nr]) || null,
+        video_nr: nr, soort: (nr && (soortVanVideo[nr] || (oud?.video_nr === nr && oud.soort))) || null,
         tekst: String(p.text || "").slice(0, 2200), url: p.externalPostUrl || null,
         geplaatst: p.deliveryCompletedAt,
         weergaven: m.views ?? null, likes: m.likes ?? null, reacties: m.comments ?? null, shares: m.shares ?? null, saves: m.saves ?? null,
@@ -290,36 +297,78 @@ export function maakStatistieken({ cfg, rest, log, droog }) {
     return [`Statistieken laatste ${dagen} dagen (${korteDag(van)} t/m ${korteDag(tot)})`, "", ...blokPeriode(d, van, tot, dagen), "", voet(d.status)].join("\n");
   }
 
+  // ---------- dag- en weekrapport: kort en met emoticons, goed leesbaar in Telegram ----------
+  function videoRegels(v, i, titel) {
+    const gemeten = v.posts.filter((p) => p.gemeten);
+    const som = (k) => gemeten.reduce((s, p) => s + (p[k] || 0), 0);
+    const c = [...v.posts].sort((a, b) => VOLGORDE.indexOf(a.platform) - VOLGORDE.indexOf(b.platform))
+      .map((p) => `${ICOON[p.platform] || NAAM[p.platform] || p.platform} ${p.gemeten ? getal(p.weergaven) : "–"}`);
+    if (gemeten.length) c.push(`❤️ ${getal(som("likes"))}`);
+    // Reacties, shares en bewaard alleen als het er meer dan 0 zijn.
+    for (const [icoon, k] of [["💬", "reacties"], ["🔁", "shares"], ["🔖", "saves"]]) if (som(k)) c.push(`${icoon} ${getal(som(k))}`);
+    return [`${PLEK[i] || "▫️"} ${kort(naamVan(v.eerste, titel).replace(/^\d{2,3} /, ""))}`, `     ${c.join("   ")}`, ""];
+  }
+  // Alleen iets over het ophalen zeggen als de cijfers oud zijn.
+  function oudeCijfers(status) {
+    if (!status?.opgehaald) return ["⚠️ Nog geen cijfers opgehaald."];
+    return Date.now() - new Date(status.opgehaald) > 3 * 3600e3 ? [`⚠️ Let op: deze cijfers zijn van ${tijdNL(status.opgehaald)}.`] : [];
+  }
+
   async function dagrapport() {
     const d = await lees();
     const gisteren = plusDagen(dagNL(), -1);
-    const videos = perVideo(d.posts.filter((p) => dagNL(p.geplaatst) === gisteren));
-    const regels = [`Dagrapport ${korteDag(gisteren)}`, ""];
-    if (!videos.length) regels.push("Gisteren is er niets geplaatst.");
-    for (const v of videos) {
-      regels.push(naamVan(v.eerste, d.titel));
-      for (const p of v.posts) {
-        const c = [`${getal(p.weergaven)} weergaven`, `${getal(p.likes)} likes`, `${getal(p.reacties)} reacties`, `${getal(p.shares)} shares`];
-        if (p.platform === "instagram") c.push(`${getal(p.saves)} saves`);
-        regels.push(`  ${NAAM[p.platform] || p.platform}: ${p.gemeten ? c.join(", ") : "nog geen cijfers"}${p.gemeten ? ` (gemeten ${tijdNL(p.gemeten)})` : ""}`);
-      }
+    const videos = perVideo(d.posts.filter((p) => dagNL(p.geplaatst) === gisteren)).sort((a, b) => b.weergaven - a.weergaven);
+    const datum = new Date(`${gisteren}T12:00:00Z`).toLocaleDateString("nl-NL", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" });
+    const regels = [`📊 Dagrapport ${datum}`, ""];
+
+    // Bovenaan: alle video's samen gisteren (weergaven op accountniveau).
+    const gist = platforms(d.acc, d.posts)
+      .map((pf) => ({ pf, n: d.acc.find((a) => a.platform === pf && a.dag === gisteren)?.weergaven }))
+      .filter((x) => x.n != null).sort((a, b) => b.n - a.n);
+    if (gist.length) {
+      regels.push(`👀 Gisteren ${getal(gist.reduce((s, x) => s + x.n, 0))} keer bekeken`);
+      for (const x of gist) regels.push(`${ICOON[x.pf] || "▫️"} ${NAAM[x.pf] || x.pf}: ${getal(x.n)}`);
       regels.push("");
     }
-    // Hoe de rest het deed: weergaven op accountniveau gisteren.
-    const gist = platforms(d.acc, d.posts).map((pf) => {
-      const r = d.acc.find((a) => a.platform === pf && a.dag === gisteren);
-      return r && r.weergaven != null ? `${NAAM[pf] || pf} ${getal(r.weergaven)}` : null;
-    }).filter(Boolean);
-    if (gist.length) regels.push(`Alle video's samen gisteren: ${gist.join(", ")} weergaven.`);
-    regels.push(voet(d.status));
-    return regels.join("\n");
+
+    if (!videos.length) regels.push("😴 Gisteren is er niets geplaatst.", "");
+    else regels.push("🏆 Je video's (totaal tot nu toe)", "");
+    videos.forEach((v, i) => regels.push(...videoRegels(v, i, d.titel)));
+
+    const [eerste, tweede] = gist;
+    if (tweede && eerste.n >= 100 && eerste.n >= 2 * tweede.n) regels.push(`💡 ${NAAM[eerste.pf] || eerste.pf} loopt nu veel beter dan ${NAAM[tweede.pf] || tweede.pf}.`);
+    regels.push(...oudeCijfers(d.status));
+    return regels.join("\n").trim();
   }
 
   async function weekrapport() {
     const d = await lees();
     const tot = plusDagen(dagNL(), -1);
     const van = plusDagen(tot, -6);
-    return [`Weekrapport ${korteDag(van)} t/m ${korteDag(tot)}`, "", ...blokPeriode(d, van, tot, 7), "", voet(d.status)].join("\n");
+    const dm = (dag) => new Date(`${dag}T12:00:00Z`).toLocaleDateString("nl-NL", { day: "numeric", month: "short", timeZone: "UTC" });
+    const regels = [`📊 Weekrapport ${dm(van)} t/m ${dm(tot)}`, ""];
+    const trend = (nu, ervoor) => (!ervoor || nu === ervoor ? "" : ` ${nu > ervoor ? "📈" : "📉"} ${nu > ervoor ? "+" : ""}${Math.round(((nu - ervoor) / ervoor) * 100)}%`);
+
+    const cijfers = platforms(d.acc, d.posts).map((pf) => ({ pf, ...accountCijfers(d.acc, pf, van, tot, 7) })).sort((a, b) => b.weergaven - a.weergaven);
+    const som = (k) => cijfers.reduce((s, c) => s + c[k], 0);
+    regels.push(`👀 ${getal(som("weergaven"))} keer bekeken${trend(som("weergaven"), som("ervoor"))}`);
+    for (const c of cijfers) {
+      const volgers = c.volgersNu == null ? "" : `   👥 ${meervoud(c.volgersNu, "volger", "volgers")}${c.volgersGroei ? ` (${c.volgersGroei > 0 ? "+" : ""}${c.volgersGroei})` : ""}`;
+      regels.push(`${ICOON[c.pf] || "▫️"} ${NAAM[c.pf] || c.pf}: ${getal(c.weergaven)}${volgers}`);
+      if (c.laatsteDag && c.laatsteDag < plusDagen(tot, -1)) regels.push(`     ⚠️ cijfers t/m ${korteDag(c.laatsteDag)}`);
+    }
+
+    const inPeriode = d.posts.filter((p) => dagNL(p.geplaatst) >= van && dagNL(p.geplaatst) <= tot);
+    const videos = perVideo(inPeriode).sort((a, b) => b.weergaven - a.weergaven);
+    regels.push("", videos.length ? `🎬 ${meervoud(videos.length, "video", "video's")} geplaatst` : "😴 Deze week is er niets geplaatst.", "");
+    if (videos.length) {
+      regels.push(videos.length > 3 ? "🏆 Top 3" : "🏆 Je video's", "");
+      videos.slice(0, 3).forEach((v, i) => regels.push(...videoRegels(v, i, d.titel)));
+      const beste = perSoort(inPeriode).find((s) => s.soort !== "onbekend");
+      if (beste) regels.push(`💡 Beste soort: ${beste.soort} (gemiddeld ${getal(beste.gem)} keer bekeken)`);
+    }
+    regels.push(...oudeCijfers(d.status));
+    return regels.join("\n").trim();
   }
 
   // Soort per videonummer (script in de studio, anders de mapnaam), voor live.mjs.

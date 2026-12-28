@@ -1,10 +1,10 @@
 // Service worker: toont meldingen van de bode en bewaart alleen de app zelf (HTML, CSS, JS, lettertypen,
 // iconen), zodat de studio snel opent. Video's, stills en gegevens van
 // Supabase gaan altijd rechtstreeks en worden nooit bewaard.
-const VERSIE = "studio-v10";
+const VERSIE = "studio-v12";
 const SCHIL = [
   "./", "index.html", "app.css", "app.js", "config.js", "manifest.webmanifest",
-  "vendor/supabase-2.120.1.js", "fonts/SpaceGrotesk-Regular.woff2", "fonts/SpaceGrotesk-Bold.woff2",
+  "vendor/supabase-2.120.1.js", "fonts/Outfit-Regular.ttf", "fonts/Outfit-Bold.ttf",
   "icons/icon.svg", "icons/apple-touch-icon.png", "icons/icon-192.png", "icons/icon-512.png",
 ];
 

@@ -30,6 +30,7 @@ import { maakPoster } from "./posten.mjs";
 import { maakStatistieken } from "./statistieken.mjs";
 import { maakLive } from "./live.mjs";
 import { maakBackup } from "./backup.mjs";
+import { maakVerwijderaar } from "./verwijderen.mjs";
 
 const HIER = dirname(fileURLToPath(import.meta.url));
 const VERSIE = "2";
@@ -142,6 +143,7 @@ function bewaarStaat(staat) {
 const meld = maakMelder({ ...cfg, studio: STUDIO }, log, droog);
 
 const planRonde = maakPoster({ cfg, rest, api, log, meld, droog });
+const verwijder = maakVerwijderaar({ out: cfg.out, api, rest, log, droog });
 const stats = maakStatistieken({ cfg, rest, log, droog });
 let soorten = {};
 const live = maakLive({ cfg, rest, log, droog, soortVan: (nr) => (nr && soorten[nr]) || null });
@@ -233,12 +235,13 @@ async function ronde() {
   const staat = leesStaat();
   // Loopt er een klus (die misschien net een mp4 schrijft)? Dan de video's overslaan.
   const klusBezig = existsSync(join(HIER, "klus.lock"));
+  const verwijderd = await verwijder({ bezig: klusBezig }); // eerst wissen wat in de app is verwijderd
   const online = await rest("videos?select=nr,titel,caption,duur_s,versie,status,bestand_hash");
-  const eersteKeer = online.length === 0; // eerste import: geen 17 berichten sturen
+  const eersteKeer = online.length === 0 && !verwijderd.size; // eerste import: geen 17 berichten sturen
   const perNr = Object.fromEntries(online.map((v) => [v.nr, v]));
   let veranderd = 0;
 
-  for (const lv of klusBezig ? [] : lokaleVideos()) {
+  for (const lv of klusBezig ? [] : lokaleVideos().filter((v) => !verwijderd.has(v.nr))) {
     const oud = perNr[lv.nr];
     const h = hash(lv.pad);
     if (lv.grootte > 50 * 1024 * 1024) {
