@@ -23,7 +23,7 @@ const STATUS = {
 };
 const FEEDBACK_STATUS = {
   nieuw: ["Verstuurd", "feedback"],
-  ontvangen: ["Ontvangen door je laptop", "feedback"],
+  ontvangen: ["Ontvangen door de server", "feedback"],
   bezig: ["Claude past aan", "feedback"],
   klaar: ["Aangepast", "goedgekeurd"],
   niet_gedaan: ["Niet aangepast", "online"],
@@ -180,7 +180,7 @@ async function laadLaptop() {
   const online = Date.now() - new Date(gezien).getTime() < 15 * 60 * 1000;
   p.hidden = false;
   p.classList.toggle("uit", !online);
-  t.textContent = online ? "Laptop thuis online" : `Laptop thuis offline sinds ${datum(gezien)}`;
+  t.textContent = online ? "Server online" : `Server offline sinds ${datum(gezien)}`;
 }
 
 // Schrijven: in de voorbeeldweergave alleen in het geheugen.
@@ -243,7 +243,7 @@ function verwijderBlok(v) {
     } }, "Ja, definitief verwijderen");
     vak.replaceChildren(el("div", { class: "blok" },
       el("b", {}, reden || "Deze video definitief verwijderen?"),
-      reden ? null : el("p", { class: "uitleg" }, "Hij verdwijnt uit de studio, met je feedback. Je laptop wist ook het videobestand. Dit kun je niet terugdraaien."),
+      reden ? null : el("p", { class: "uitleg" }, "Hij verdwijnt uit de studio, met je feedback. De server wist ook het videobestand. Dit kun je niet terugdraaien."),
       reden || v.status !== "online" ? null : el("p", { class: "uitleg" }, "Wat al op TikTok of Instagram staat, blijft daar staan."),
       reden ? null : weg,
       el("button", { class: "knop rand", type: "button", onclick: dicht }, "Annuleren")));
@@ -718,7 +718,7 @@ async function videoScherm(nr, actueel = () => true) {
         const demoRij = await bewaar("feedback", "insert", rij);
         if (!demo) await laadAlles();
         else if (demoRij) feedback = window.feedback;
-        melding("Verstuurd naar je laptop");
+        melding("Verstuurd naar de server");
         modus = "rust";
         teken();
       } catch (err) {
